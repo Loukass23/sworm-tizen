@@ -173,6 +173,10 @@ docker compose up --build
 
 Single container, single port (`8080`). Volumes: `/srv/sworm/media` (read-only) and `/srv/sworm/data` (SQLite). Before starting, set `SWORM_PUBLIC_URL` in `docker-compose.yaml` to your LAN IP (replace `<YOUR_LAN_IP>`).
 
+```
+docker compose restart sworm
+```
+
 ---
 
 ## Testing

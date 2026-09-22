@@ -19,6 +19,10 @@ services:
       # tiles (image_url / stream URLs) resolve from the TV.
       SWORM_PUBLIC_URL: "http://192.168.178.89:8080"
       RUST_LOG: "info"
+      # Provider config interpolated from the (gitignored) root .env so the
+      # container can resolve streams without baking secrets into the image.
+      TORBOX_API_KEY: "${TORBOX_API_KEY:-}"
+      STREMIO_ADDONS: "${STREMIO_ADDONS:-}"
 
     volumes:
       - /media:/media:ro

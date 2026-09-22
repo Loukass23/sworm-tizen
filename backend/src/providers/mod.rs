@@ -14,10 +14,15 @@
 
 pub mod anime;
 pub mod stremio;
+pub mod streams;
 pub mod torbox;
 
 pub use anime::{AnimeMetadata, AnimeResolver, MetadataCache};
 pub use stremio::StremioAddon;
+pub use streams::{
+    best_stream, build_target_id, entry_score, lookup_imdb_id, parse_size_bytes, quality_rank,
+    resolve_query, resolve_target, score_stream, StreamQuery, MAX_STREAM_BYTES, DEFAULT_META_ADDON,
+};
 pub use torbox::TorBox;
 
 use std::sync::Arc;
@@ -39,6 +44,9 @@ pub struct StreamEntry {
     /// Magnet link.
     pub magnet: Option<String>,
     pub name: Option<String>,
+    /// The full release description (Torrentio puts size/codec/audio tags in
+    /// `title`), used for quality/size/codec ranking.
+    pub description: Option<String>,
     pub quality: Option<String>,
 }
 
@@ -60,6 +68,8 @@ impl StreamEntry {
 pub struct ResolvedStream {
     pub url: String,
     pub name: Option<String>,
+    /// Full release description, retained so ranking can read size/codec tags.
+    pub description: Option<String>,
     pub quality: Option<String>,
     /// Which provider produced this URL (`stremio` for direct, `torbox` after debrid).
     pub via: String,
@@ -71,6 +81,9 @@ pub enum ProviderError {
     Parse(String),
     Config(String),
     Debrid(String),
+    /// The upstream source is reachable but a resource is not ready yet
+    /// (e.g. an uncached TorBox torrent still downloading). Maps to HTTP 504.
+    Unavailable(String),
     NotFound,
 }
 
@@ -81,6 +94,7 @@ impl std::fmt::Display for ProviderError {
             ProviderError::Parse(m) => write!(f, "parse: {m}"),
             ProviderError::Config(m) => write!(f, "config: {m}"),
             ProviderError::Debrid(m) => write!(f, "debrid: {m}"),
+            ProviderError::Unavailable(m) => write!(f, "unavailable: {m}"),
             ProviderError::NotFound => write!(f, "not found"),
         }
     }
@@ -167,6 +181,13 @@ pub trait DebridProvider: Send + Sync {
     async fn resolve(&self, entry: &StreamEntry) -> ProviderResult<String>;
 }
 
+/// How many of the best-ranked torrent candidates to attempt through debrid.
+///
+/// A single scrape (Torrentio) can return dozens of releases; debriding each
+/// one — especially an uncached torrent that has to be polled — would make the
+/// request pathologically slow. Only the most promising few are tried.
+pub const MAX_DEBRID_ATTEMPTS: usize = 3;
+
 /// Orchestrates providers + debrid into a single resolve call.
 pub struct Resolver {
     providers: Vec<Arc<dyn Provider>>,
@@ -179,7 +200,8 @@ impl Resolver {
     }
 
     pub async fn resolve(&self, target_id: &str, media_type: &str) -> ProviderResult<Vec<ResolvedStream>> {
-        let mut out = Vec::new();
+        let mut out: Vec<ResolvedStream> = Vec::new();
+        let mut torrents: Vec<StreamEntry> = Vec::new();
 
         for provider in &self.providers {
             let entries = match provider.resolve_stream(target_id, media_type).await {
@@ -195,24 +217,45 @@ impl Resolver {
                     out.push(ResolvedStream {
                         url: entry.url.clone().expect("direct entry has a url"),
                         name: entry.name.clone(),
+                        description: entry.description.clone(),
                         quality: entry.quality.clone(),
                         via: provider.id().to_owned(),
                     });
-                    continue;
-                }
-
-                if entry.is_torrent() {
-                    match self.debrid.resolve(&entry).await {
-                        Ok(url) => out.push(ResolvedStream {
-                            url,
-                            name: entry.name.clone(),
-                            quality: entry.quality.clone(),
-                            via: self.debrid.id().to_owned(),
-                        }),
-                        Err(error) => tracing::warn!("debrid resolve failed: {error}"),
-                    }
+                } else if entry.is_torrent() {
+                    torrents.push(entry);
                 }
             }
+        }
+
+        // Drop releases the TV cannot play (Remux/DTS/TrueHD, oversized) and
+        // order the rest so the best candidate is debrided first.
+        torrents.retain(|entry| streams::entry_score(entry).is_some());
+        torrents.sort_by_key(|entry| std::cmp::Reverse(streams::entry_score(entry).unwrap_or(0)));
+        torrents.truncate(MAX_DEBRID_ATTEMPTS);
+
+        let mut last_debrid_error: Option<ProviderError> = None;
+        for entry in torrents {
+            match self.debrid.resolve(&entry).await {
+                Ok(url) => out.push(ResolvedStream {
+                    url,
+                    name: entry.name.clone(),
+                    description: entry.description.clone(),
+                    quality: entry.quality.clone(),
+                    via: self.debrid.id().to_owned(),
+                }),
+                Err(error) => {
+                    tracing::warn!("debrid resolve failed: {error}");
+                    last_debrid_error = Some(error);
+                }
+            }
+        }
+
+        // Surface a hard debrid failure (e.g. a readiness timeout) only when it
+        // left us with nothing playable; otherwise stay resilient.
+        if out.is_empty()
+            && let Some(error) = last_debrid_error
+        {
+            return Err(error);
         }
 
         Ok(out)
@@ -275,6 +318,24 @@ async fn get_setting(db: &Database, key: &str) -> Option<String> {
     .optional()
     .ok()
     .flatten()
+}
+
+/// Configured addon bases plus the default metadata addon (de-duplicated).
+///
+/// Metadata lookups (artwork + IMDb id resolution) need a `catalog`/`meta`
+/// addon; stream-only addons such as Torrentio cannot satisfy them, so Cinemeta
+/// is added as a fallback when the user has not configured one.
+pub fn meta_addon_bases(configured: &[String]) -> Vec<String> {
+    let mut bases = configured.to_vec();
+    let has_default = bases.iter().any(|base| {
+        base.trim()
+            .trim_end_matches('/')
+            .starts_with(streams::DEFAULT_META_ADDON)
+    });
+    if !has_default {
+        bases.push(streams::DEFAULT_META_ADDON.to_owned());
+    }
+    bases
 }
 
 fn split_addons(raw: &str) -> Vec<String> {
@@ -346,5 +407,27 @@ mod tests {
             magnet_from_hash("ABC123"),
             "magnet:?xt=urn:btih:abc123"
         );
+    }
+
+    #[test]
+    fn meta_addon_bases_appends_default_when_absent() {
+        let bases = meta_addon_bases(&["https://torrentio.strem.fun/manifest.json".to_owned()]);
+        assert_eq!(bases.len(), 2);
+        assert!(bases.iter().any(|b| b.contains("cinemeta")));
+    }
+
+    #[test]
+    fn meta_addon_bases_does_not_duplicate_default() {
+        let bases = meta_addon_bases(&[
+            "https://torrentio.strem.fun/manifest.json".to_owned(),
+            streams::DEFAULT_META_ADDON.to_owned(),
+        ]);
+        assert_eq!(bases.len(), 2);
+    }
+
+    #[test]
+    fn meta_addon_bases_recognises_configured_cinemeta_manifest() {
+        let bases = meta_addon_bases(&[format!("{}/manifest.json", streams::DEFAULT_META_ADDON)]);
+        assert_eq!(bases.len(), 1);
     }
 }

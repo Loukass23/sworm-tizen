@@ -39,6 +39,154 @@ async fn scan_indexes_movies_and_series() {
 }
 
 #[tokio::test]
+async fn flat_series_filenames_parse_to_series_titles() {
+    let h = harness().await;
+
+    // Files placed directly in the `Series` library folder (no per-show folder).
+    let series = h.media.path().join("Series");
+    std::fs::create_dir_all(&series).unwrap();
+    std::fs::write(series.join("Stranger Things S01E01.mp4"), b"x").unwrap();
+    std::fs::write(series.join("Stranger Things S01E02.mp4"), b"x").unwrap();
+    std::fs::write(series.join("Breaking.Bad.S02E05.1080p.mkv"), b"x").unwrap();
+
+    scanner::scan(&h.db, &h.config).await.unwrap();
+
+    let (status, body) = get(&h.router, "/api/v1/library?kind=series").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+
+    let titles: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["series_title"].as_str().unwrap())
+        .collect();
+
+    assert!(titles.contains(&"Stranger Things"), "titles: {titles:?}");
+    assert!(titles.contains(&"Breaking Bad"), "titles: {titles:?}");
+    assert!(!titles.contains(&"Unknown Series"), "titles: {titles:?}");
+
+    let breaking = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["series_title"] == "Breaking Bad")
+        .unwrap();
+    assert_eq!(breaking["season_number"], 2);
+    assert_eq!(breaking["episode_number"], 5);
+}
+
+/// Minimal Stremio addon mock: manifest + one searchable series catalog + a
+/// direct-URL stream for `Stranger Things` S01E01.
+async fn mock_addon_server() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("")
+                    .to_owned();
+
+                let body = if path.contains("/manifest.json") {
+                    r#"{"catalogs":[{"type":"series","id":"top","extra":[{"name":"search"}]},{"type":"movie","id":"top","extra":[{"name":"search"}]}]}"#.to_owned()
+                } else if path.contains("/catalog/series/") {
+                    r#"{"metas":[{"id":"tt4574334","type":"series","name":"Stranger Things","releaseInfo":"2016"}]}"#.to_owned()
+                } else if path.contains("/stream/series/tt4574334:1:1") {
+                    format!(
+                        r#"{{"streams":[{{"name":"Mock 1080p","url":"http://127.0.0.1:{}/stream.mp4"}}]}}"#,
+                        addr.port()
+                    )
+                } else {
+                    "{}".to_owned()
+                };
+
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.flush().await;
+            });
+        }
+    });
+
+    format!("http://127.0.0.1:{}", addr.port())
+}
+
+#[tokio::test]
+async fn media_detail_resolves_remote_stream_when_local_file_is_empty() {
+    let h = harness().await;
+    let addon_base = mock_addon_server().await;
+    providers::set_setting(&h.db, "stremio_addons", &addon_base)
+        .await
+        .unwrap();
+
+    let series = h.media.path().join("Series");
+    std::fs::create_dir_all(&series).unwrap();
+    // A zero-byte "release" placeholder: nothing playable on disk.
+    std::fs::write(series.join("Stranger Things S01E01.mp4"), b"").unwrap();
+    scanner::scan(&h.db, &h.config).await.unwrap();
+
+    let (_, body) = get(&h.router, "/api/v1/library?kind=series").await;
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list["items"][0]["series_title"], "Stranger Things");
+    let id = list["items"][0]["id"].as_i64().unwrap();
+
+    let (status, body) = get(&h.router, &format!("/api/v1/media/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let detail: Value = serde_json::from_slice(&body).unwrap();
+    let stream = detail["stream_url"].as_str().unwrap();
+    assert!(
+        stream.starts_with("http://127.0.0.1:") && stream.ends_with("/stream.mp4"),
+        "expected a resolved external stream, got {stream}"
+    );
+}
+
+#[tokio::test]
+async fn rescan_repairs_stale_metadata_without_file_changes() {
+    let h = harness().await;
+    let series = h.media.path().join("Series");
+    std::fs::create_dir_all(&series).unwrap();
+    std::fs::write(series.join("Stranger Things S01E01.mp4"), b"x").unwrap();
+    scanner::scan(&h.db, &h.config).await.unwrap();
+
+    // Simulate rows written by an older parser (before the title fix).
+    {
+        let conn = h.db.lock().await;
+        conn.execute("UPDATE media_items SET title = 'Episode 1'", [])
+            .unwrap();
+        conn.execute("UPDATE series SET title = 'Unknown Series'", [])
+            .unwrap();
+    }
+
+    let summary = scanner::scan(&h.db, &h.config).await.unwrap();
+    assert_eq!(summary.updated, 1, "stale classification should be refreshed");
+
+    let (_, body) = get(&h.router, "/api/v1/library?kind=series").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"][0]["series_title"], "Stranger Things");
+}
+
+#[tokio::test]
 async fn media_detail_includes_stream_url_and_resume() {
     let h = harness().await;
     let movies = h.media.path().join("Movies");

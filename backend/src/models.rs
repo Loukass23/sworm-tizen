@@ -1,0 +1,166 @@
+use serde::{Deserialize, Serialize};
+
+/// Top-level library classification (`Movies`, `Series`, `Anime` folders).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryKind {
+    Movie,
+    Series,
+    Anime,
+}
+
+impl LibraryKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "movie" => Some(Self::Movie),
+            "series" => Some(Self::Series),
+            "anime" => Some(Self::Anime),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Series => "series",
+            Self::Anime => "anime",
+        }
+    }
+}
+
+/// Playable item classification: a standalone film or a series episode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
+    Movie,
+    Episode,
+}
+
+impl MediaKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "movie" => Some(Self::Movie),
+            "episode" => Some(Self::Episode),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Episode => "episode",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Progress {
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub completed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaSummary {
+    pub id: i64,
+    pub kind: MediaKind,
+    pub title: String,
+    pub year: Option<i64>,
+    pub resolution: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub poster_url: Option<String>,
+    pub added_at: i64,
+    pub favorite: bool,
+    pub progress: Option<Progress>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaDetail {
+    pub id: i64,
+    pub kind: MediaKind,
+    pub title: String,
+    pub year: Option<i64>,
+    pub resolution: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub size_bytes: i64,
+    pub mime_type: String,
+    pub stream_url: String,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
+    pub series_id: Option<i64>,
+    pub series_title: Option<String>,
+    pub added_at: i64,
+    pub updated_at: i64,
+    pub favorite: bool,
+    pub resume: Option<Progress>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EpisodeRef {
+    pub id: i64,
+    pub episode_number: Option<i64>,
+    pub title: String,
+    pub resolution: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub favorite: bool,
+    pub progress: Option<Progress>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Season {
+    pub number: i64,
+    pub episodes: Vec<EpisodeRef>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SeriesDetail {
+    pub id: i64,
+    pub title: String,
+    pub year: Option<i64>,
+    pub overview: Option<String>,
+    pub poster_url: Option<String>,
+    pub seasons: Vec<Season>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LibraryPage {
+    pub items: Vec<MediaSummary>,
+    pub page: u32,
+    pub per_page: u32,
+    pub total: i64,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProgressInput {
+    pub media_id: i64,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub completed: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FavoriteInput {
+    pub favorite: bool,
+}
+
+/// Percent-encode a relative POSIX path (`a/b c.mp4` -> `a/b%20c.mp4`) so it
+/// can be appended to `/media/` as a safe URL.
+pub fn encode_path(rel: &str) -> String {
+    rel.split('/').map(encode_segment).collect::<Vec<_>>().join("/")
+}
+
+fn encode_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}

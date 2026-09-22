@@ -11,11 +11,14 @@ services:
     environment:
       SWORM_BIND: "0.0.0.0:8080"
       SWORM_MEDIA_ROOT: "/data/media"
+      SWORM_DB_PATH: "/data/sworm.db"
       SWORM_CLIENT_DIST: "/app/client/dist"
       RUST_LOG: "info"
     volumes:
-      # Read-only media bind mount. Override on the host with MEDIA_PATH=/srv/media.
+      # Read-only media bind mount. Override on the host with MEDIA_PATH=/srv/sworm/media.
       - "${MEDIA_PATH:-/srv/sworm/media}:/data/media:ro"
+      # SQLite (WAL) + any scratch data. Override with DATA_PATH=/srv/sworm/data.
+      - "${DATA_PATH:-/srv/sworm/data}:/data"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
       interval: 30s

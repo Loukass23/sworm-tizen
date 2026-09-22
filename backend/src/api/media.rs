@@ -1,0 +1,219 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use axum::extract::{Path, State};
+use axum::Json;
+use rusqlite::{Connection, OptionalExtension};
+
+use crate::error::{AppError, AppResult};
+use crate::models::{EpisodeRef, MediaDetail, MediaKind, Progress, Season, SeriesDetail};
+use crate::AppState;
+
+pub async fn detail(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<MediaDetail>> {
+    let conn = state.db.lock().await;
+
+    let row = conn
+        .query_row(
+            "SELECT m.kind, m.title, m.year, m.resolution, m.duration_ms, m.width, m.height, \
+                    m.size_bytes, m.mime_type, m.relative_path, m.season_number, m.episode_number, \
+                    m.series_id, m.added_at, m.updated_at, s.title \
+             FROM media_items m LEFT JOIN series s ON s.id = m.series_id WHERE m.id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, Option<i64>>(10)?,
+                    r.get::<_, Option<i64>>(11)?,
+                    r.get::<_, Option<i64>>(12)?,
+                    r.get::<_, i64>(13)?,
+                    r.get::<_, i64>(14)?,
+                    r.get::<_, Option<String>>(15)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(AppError::NotFound)?;
+
+    let (
+        kind_str,
+        title,
+        year,
+        resolution,
+        duration_ms,
+        width,
+        height,
+        size_bytes,
+        mime_type,
+        relative_path,
+        season_number,
+        episode_number,
+        series_id,
+        added_at,
+        updated_at,
+        series_title,
+    ) = row;
+
+    let kind = MediaKind::parse(&kind_str)
+        .ok_or_else(|| AppError::Internal("invalid media kind in database".to_owned()))?;
+
+    let favorite: bool = conn
+        .query_row("SELECT 1 FROM favorites WHERE media_id = ?1", [id], |_| Ok(()))
+        .optional()?
+        .is_some();
+
+    let resume = progress_for(&conn, id)?;
+
+    Ok(Json(MediaDetail {
+        id,
+        kind,
+        title,
+        year,
+        resolution,
+        duration_ms,
+        width,
+        height,
+        size_bytes,
+        mime_type,
+        stream_url: format!("/media/{}", crate::models::encode_path(&relative_path)),
+        season_number,
+        episode_number,
+        series_id,
+        series_title,
+        added_at,
+        updated_at,
+        favorite,
+        resume,
+    }))
+}
+
+pub async fn series_detail(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<SeriesDetail>> {
+    let conn = state.db.lock().await;
+
+    let (title, year, overview) = conn
+        .query_row(
+            "SELECT title, year, overview FROM series WHERE id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(AppError::NotFound)?;
+
+    let mut stmt = conn.prepare(
+        "SELECT id, season_number, episode_number, title, resolution, duration_ms \
+         FROM media_items WHERE series_id = ?1 ORDER BY season_number, episode_number",
+    )?;
+    let episodes = stmt
+        .query_map([id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut progress_map: HashMap<i64, Progress> = HashMap::new();
+    let mut favorite_set: HashSet<i64> = HashSet::new();
+    if !episodes.is_empty() {
+        let mut ps = conn.prepare(
+            "SELECT media_id, position_ms, duration_ms, completed FROM playback_state \
+             WHERE media_id IN (SELECT id FROM media_items WHERE series_id = ?1)",
+        )?;
+        let rows = ps.query_map([id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Progress {
+                    position_ms: r.get(1)?,
+                    duration_ms: r.get(2)?,
+                    completed: r.get::<_, i64>(3)? != 0,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (mid, progress) = row?;
+            progress_map.insert(mid, progress);
+        }
+
+        let mut fv = conn.prepare(
+            "SELECT media_id FROM favorites \
+             WHERE media_id IN (SELECT id FROM media_items WHERE series_id = ?1)",
+        )?;
+        let rows = fv.query_map([id], |r| r.get::<_, i64>(0))?;
+        for row in rows {
+            favorite_set.insert(row?);
+        }
+    }
+
+    let mut seasons_map: BTreeMap<i64, Vec<EpisodeRef>> = BTreeMap::new();
+    for (eid, season_number, episode_number, etitle, resolution, duration_ms) in episodes {
+        let number = season_number.unwrap_or(1);
+        seasons_map.entry(number).or_default().push(EpisodeRef {
+            id: eid,
+            episode_number,
+            title: etitle,
+            resolution,
+            duration_ms,
+            favorite: favorite_set.contains(&eid),
+            progress: progress_map.remove(&eid),
+        });
+    }
+
+    let seasons = seasons_map
+        .into_iter()
+        .map(|(number, episodes)| Season { number, episodes })
+        .collect();
+
+    Ok(Json(SeriesDetail {
+        id,
+        title,
+        year,
+        overview,
+        poster_url: None,
+        seasons,
+    }))
+}
+
+fn progress_for(conn: &Connection, media_id: i64) -> AppResult<Option<Progress>> {
+    let row = conn
+        .query_row(
+            "SELECT position_ms, duration_ms, completed FROM playback_state WHERE media_id = ?1",
+            [media_id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    Ok(row.map(|(position_ms, duration_ms, completed)| Progress {
+        position_ms,
+        duration_ms,
+        completed: completed != 0,
+    }))
+}

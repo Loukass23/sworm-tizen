@@ -1,0 +1,131 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use rusqlite::Connection;
+use tokio::sync::Mutex;
+
+use crate::error::{AppError, AppResult};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS libraries (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('movie','series','anime')),
+    path        TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS series (
+    id          INTEGER PRIMARY KEY,
+    library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    year        INTEGER,
+    overview    TEXT,
+    poster_path TEXT,
+    added_at    INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    UNIQUE (library_id, title)
+);
+
+CREATE TABLE IF NOT EXISTS media_items (
+    id              INTEGER PRIMARY KEY,
+    library_id      INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL CHECK (kind IN ('movie','episode')),
+    title           TEXT NOT NULL,
+    file_path       TEXT NOT NULL UNIQUE,
+    relative_path   TEXT NOT NULL,
+    mime_type       TEXT NOT NULL,
+    size_bytes      INTEGER NOT NULL DEFAULT 0,
+    duration_ms     INTEGER,
+    width           INTEGER,
+    height          INTEGER,
+    resolution      TEXT,
+    year            INTEGER,
+    season_number   INTEGER,
+    episode_number  INTEGER,
+    series_id       INTEGER REFERENCES series(id) ON DELETE CASCADE,
+    added_at        INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    modified_at     INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_kind ON media_items(kind);
+CREATE INDEX IF NOT EXISTS idx_media_library ON media_items(library_id);
+CREATE INDEX IF NOT EXISTS idx_media_series ON media_items(series_id, season_number, episode_number);
+CREATE INDEX IF NOT EXISTS idx_media_added ON media_items(added_at);
+CREATE INDEX IF NOT EXISTS idx_media_updated ON media_items(updated_at);
+
+CREATE TABLE IF NOT EXISTS playback_state (
+    media_id    INTEGER PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
+    position_ms INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER,
+    completed   INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS favorites (
+    media_id    INTEGER PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
+    created_at  INTEGER NOT NULL
+);
+"#;
+
+/// A single long-lived SQLite connection guarded by a tokio mutex.
+///
+/// A single writer in WAL mode is more than enough for a home media server and
+/// avoids any connection-pooling complexity. Reads and writes are serialised,
+/// which is fine because every operation is a short, indexed statement.
+#[derive(Clone)]
+pub struct Database {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl Database {
+    /// Open (or create) a file-backed database with WAL mode enabled.
+    pub async fn open(path: &Path) -> AppResult<Self> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| AppError::Internal(format!("create db dir: {e}")))?;
+            }
+        }
+        let conn = Connection::open(path).map_err(|e| AppError::Internal(format!("open db: {e}")))?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| AppError::Internal(format!("enable WAL: {e}")))?;
+        conn.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(|e| AppError::Internal(format!("set synchronous: {e}")))?;
+        Self::configure(conn).await
+    }
+
+    /// In-memory database for tests.
+    pub async fn in_memory() -> AppResult<Self> {
+        let conn =
+            Connection::open_in_memory().map_err(|e| AppError::Internal(format!("open in-memory db: {e}")))?;
+        Self::configure(conn).await
+    }
+
+    async fn configure(conn: Connection) -> AppResult<Self> {
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| AppError::Internal(format!("enable foreign keys: {e}")))?;
+        let db = Self {
+            conn: Arc::new(Mutex::new(conn)),
+        };
+        {
+            let guard = db.conn.lock().await;
+            guard
+                .execute_batch(SCHEMA)
+                .map_err(|e| AppError::Internal(format!("apply schema: {e}")))?;
+        }
+        Ok(db)
+    }
+
+    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().await
+    }
+}
+
+/// Current wall-clock time as Unix milliseconds.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}

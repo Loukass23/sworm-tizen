@@ -22,7 +22,7 @@ FROM rust:1-slim-bookworm AS backend-builder
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends pkg-config \
+    && apt-get install -y --no-install-recommends pkg-config build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 COPY Cargo.toml ./

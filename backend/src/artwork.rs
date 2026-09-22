@@ -44,8 +44,9 @@ pub async fn enrich(db: &Database, http: &reqwest::Client) -> AppResult<usize> {
     }
 
     let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(http.clone()));
-    let addons: Vec<StremioAddon> = settings
-        .stremio_addons
+    // Stream-only addons (Torrentio) cannot answer `catalog`/`meta`, so the
+    // configured list is extended with the default Cinemeta fallback.
+    let addons: Vec<StremioAddon> = crate::providers::meta_addon_bases(&settings.stremio_addons)
         .iter()
         .map(|base| StremioAddon::new(base.clone(), transport.clone()))
         .collect();

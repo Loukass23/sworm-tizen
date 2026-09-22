@@ -98,6 +98,18 @@ CREATE TABLE IF NOT EXISTS artwork_cache (
     cached_at   INTEGER NOT NULL,
     PRIMARY KEY (kind, title_key, year)
 );
+
+-- Resolved playable stream URLs, keyed by the Stremio target id
+-- (`tt…` / `tt…:S:E`). Debrid resolution is expensive (create torrent +
+-- request download link), so a hit here avoids repeating it for every playback.
+CREATE TABLE IF NOT EXISTS stream_cache (
+    target_id   TEXT PRIMARY KEY,
+    media_type  TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    via         TEXT,
+    quality     TEXT,
+    cached_at   INTEGER NOT NULL
+);
 "#;
 
 /// A single long-lived SQLite connection guarded by a tokio mutex.

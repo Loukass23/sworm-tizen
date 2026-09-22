@@ -89,6 +89,27 @@ pub async fn detail(
         .is_some();
 
     let resume = progress_for(&conn, id)?;
+    drop(conn);
+
+    // A zero-byte entry means the library points at a release that is not on
+    // disk (a scanner placeholder), so resolve a real stream from the
+    // configured addons instead of handing the player an empty file.
+    let local_url = format!("/media/{}", crate::models::encode_path(&relative_path));
+    let stream_url = if size_bytes > 0 {
+        local_url
+    } else {
+        resolve_remote(
+            &state,
+            kind,
+            &title,
+            series_title.as_deref(),
+            year,
+            season_number,
+            episode_number,
+            &local_url,
+        )
+        .await
+    };
 
     Ok(Json(MediaDetail {
         id,
@@ -101,7 +122,7 @@ pub async fn detail(
         height,
         size_bytes,
         mime_type,
-        stream_url: format!("/media/{}", crate::models::encode_path(&relative_path)),
+        stream_url,
         poster_url: Some(crate::models::artwork_or_placeholder(
             media_poster.or(series_poster),
             &base,
@@ -236,6 +257,45 @@ pub async fn series_detail(
         ),
         seasons,
     }))
+}
+
+/// Resolve a remote stream URL for a library item that has no local file,
+/// falling back to the local path when resolution is unavailable or fails.
+#[allow(clippy::too_many_arguments)]
+async fn resolve_remote(
+    state: &AppState,
+    kind: MediaKind,
+    title: &str,
+    series_title: Option<&str>,
+    year: Option<i64>,
+    season: Option<i64>,
+    episode: Option<i64>,
+    fallback: &str,
+) -> String {
+    // Episodes are resolved against the *series* title; the per-episode title
+    // ("Episode 1") would never match a metadata catalog.
+    let (media_type, lookup_title) = match kind {
+        MediaKind::Episode => ("series", series_title.unwrap_or(title)),
+        MediaKind::Movie => ("movie", title),
+    };
+
+    if lookup_title.trim().is_empty() {
+        return fallback.to_owned();
+    }
+
+    let target = super::streams::StreamTarget {
+        title: lookup_title.to_owned(),
+        year,
+        media_type: media_type.to_owned(),
+        season,
+        episode,
+        imdb_id: None,
+    };
+
+    match super::streams::resolve_stream_url(state, &target).await {
+        Some(url) => url,
+        None => fallback.to_owned(),
+    }
 }
 
 fn progress_for(conn: &Connection, media_id: i64) -> AppResult<Option<Progress>> {

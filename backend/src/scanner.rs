@@ -46,6 +46,34 @@ struct DiscoveredFile {
     episode: Option<i64>,
 }
 
+/// A row already in the database for the current library, holding the fields
+/// needed to decide whether a re-derivation actually changed anything.
+#[derive(Debug, Clone)]
+struct ExistingRow {
+    id: i64,
+    size_bytes: i64,
+    modified_at: i64,
+    title: String,
+    series_id: Option<i64>,
+    season: Option<i64>,
+    episode: Option<i64>,
+}
+
+impl ExistingRow {
+    /// True when the file is byte-for-byte unchanged *and* the derived
+    /// classification matches, so the row can be skipped. Including the derived
+    /// fields means a parser improvement is applied on the next scan even when
+    /// the media files themselves never change.
+    fn matches(&self, file: &DiscoveredFile, series_id: Option<i64>) -> bool {
+        self.size_bytes == file.size_bytes as i64
+            && self.modified_at == file.modified_at
+            && self.title == file.title
+            && self.series_id == series_id
+            && self.season == file.season
+            && self.episode == file.episode
+    }
+}
+
 #[derive(Debug, Clone)]
 struct LibraryDir {
     name: String,
@@ -248,17 +276,16 @@ fn classify(
             let parent = path.parent().unwrap_or(lib_dir);
             let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let season_from_dir = guess::season_from_dir(parent_name);
-            let series_dir: Option<&Path> = if parent == lib_dir {
-                None
-            } else if season_from_dir.is_some() {
-                parent.parent()
-            } else {
-                Some(parent)
-            };
-            let series_title = series_dir
-                .and_then(|d| d.file_name().and_then(|s| s.to_str()))
-                .map(guess::clean_title)
-                .filter(|t| !t.is_empty())
+
+            // Title from the containing folder when there is a real series
+            // folder (`Series/Show/...`, `Series/Show/Season 1/...`). When the
+            // file sits flat in the library (`Series/Show S01E01.mp4`) or the
+            // season folder is the top level (`Series/Season 1/Show S01E01.mp4`),
+            // fall back to the filename so we do not mislabel it with the
+            // library folder name.
+            let dir_title = series_dir_title(parent, lib_dir, season_from_dir);
+            let series_title = dir_title
+                .or_else(|| guess::series_title_from_stem(&stem))
                 .unwrap_or_else(|| "Unknown Series".to_owned());
 
             let (season, episode) = match guess::parse_episode(&stem) {
@@ -291,6 +318,31 @@ fn classify(
             })
         }
     }
+}
+
+/// Derive a series title from the directory layout, or `None` when the file's
+/// ancestors do not name the series (flat library, or a bare `Season N` folder
+/// directly under the library root). In those cases the caller falls back to
+/// the filename.
+fn series_dir_title(parent: &Path, lib_dir: &Path, season_from_dir: Option<i64>) -> Option<String> {
+    if parent == lib_dir {
+        return None;
+    }
+
+    let candidate = if season_from_dir.is_some() {
+        match parent.parent() {
+            Some(show_dir) if show_dir != lib_dir => show_dir,
+            _ => return None,
+        }
+    } else {
+        parent
+    };
+
+    candidate
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(guess::clean_title)
+        .filter(|t| !t.is_empty())
 }
 
 fn relative_slashes(path: &Path, root: &Path) -> String {
@@ -333,23 +385,31 @@ fn reconcile(
         let lib_id = upsert_library(conn, &lib.name, lib.kind, &lib.path.to_string_lossy())?;
         summary.libraries.push(lib.name.clone());
 
-        // Existing rows for this library: file_path -> (id, size, modified_at).
-        let mut existing: HashMap<String, (i64, i64, i64)> = HashMap::new();
+        // Existing rows for this library, keyed by absolute file path.
+        let mut existing: HashMap<String, ExistingRow> = HashMap::new();
         {
             let mut stmt = conn.prepare(
-                "SELECT id, file_path, size_bytes, modified_at FROM media_items WHERE library_id = ?1",
+                "SELECT id, file_path, size_bytes, modified_at, title, series_id, \
+                        season_number, episode_number \
+                 FROM media_items WHERE library_id = ?1",
             )?;
             let rows = stmt.query_map([lib_id], |r| {
                 Ok((
-                    r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
+                    ExistingRow {
+                        id: r.get(0)?,
+                        size_bytes: r.get(2)?,
+                        modified_at: r.get(3)?,
+                        title: r.get(4)?,
+                        series_id: r.get(5)?,
+                        season: r.get(6)?,
+                        episode: r.get(7)?,
+                    },
                 ))
             })?;
             for row in rows {
-                let (id, fp, size, mtime) = row?;
-                existing.insert(fp, (id, size, mtime));
+                let (fp, row) = row?;
+                existing.insert(fp, row);
             }
         }
 
@@ -367,14 +427,14 @@ fn reconcile(
                     _ => MediaKind::Episode,
                 };
 
-                if let Some((id, size, mtime)) = existing.remove(&fp) {
-                    if size == file.size_bytes as i64 && mtime == file.modified_at {
+                if let Some(existing) = existing.remove(&fp) {
+                    if existing.matches(file, series_id) {
                         continue;
                     }
                     conn.execute(
                         "UPDATE media_items SET title = ?2, relative_path = ?3, mime_type = ?4, size_bytes = ?5, resolution = ?6, year = ?7, season_number = ?8, episode_number = ?9, series_id = ?10, updated_at = ?11, modified_at = ?12 WHERE id = ?1",
                         rusqlite::params![
-                            id,
+                            existing.id,
                             file.title,
                             file.relative_path,
                             file.mime_type,
@@ -416,8 +476,8 @@ fn reconcile(
         }
 
         // Anything still present in `existing` no longer exists on disk.
-        for (id, _, _) in existing.values() {
-            conn.execute("DELETE FROM media_items WHERE id = ?1", [id])?;
+        for row in existing.values() {
+            conn.execute("DELETE FROM media_items WHERE id = ?1", [row.id])?;
             summary.removed += 1;
         }
     }

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{HttpTransport, Provider, ProviderError, ProviderResult, StreamEntry};
 
+#[derive(Clone)]
 pub struct StremioAddon {
     base_url: String,
     transport: Arc<dyn HttpTransport>,
@@ -19,12 +20,8 @@ pub struct StremioAddon {
 
 impl StremioAddon {
     pub fn new(base_url: impl Into<String>, transport: Arc<dyn HttpTransport>) -> Self {
-        let mut base = base_url.into();
-        while base.ends_with('/') {
-            base.pop();
-        }
         Self {
-            base_url: base,
+            base_url: normalize_base(&base_url.into()),
             transport,
         }
     }
@@ -70,6 +67,15 @@ impl StremioAddon {
     }
 }
 
+/// Normalise an addon base URL. Configured addons are typically given as
+/// manifest URLs (`https://torrentio.strem.fun/manifest.json`), but every
+/// endpoint is built relative to the addon root, so the `manifest.json`
+/// suffix (and any trailing slash) must be stripped.
+fn normalize_base(base: &str) -> String {
+    let trimmed = base.trim().trim_end_matches('/');
+    trimmed.strip_suffix("/manifest.json").unwrap_or(trimmed).to_owned()
+}
+
 #[async_trait]
 impl Provider for StremioAddon {
     fn id(&self) -> &'static str {
@@ -108,19 +114,27 @@ pub fn parse_stream_response(json: &Value) -> ProviderResult<Vec<StreamEntry>> {
             .and_then(|v| v.as_str())
             .map(str::to_owned);
 
+        // Torrentio (and similar addons) put the provider/quality line in
+        // `name` and the full release description — filename, size, codec tags —
+        // in `title`. Keep both so ranking can see the detail.
+        let description = stream.get("title").and_then(|v| v.as_str()).map(str::to_owned);
         let name = stream
             .get("name")
             .and_then(|v| v.as_str())
             .or_else(|| stream.get("title").and_then(|v| v.as_str()))
             .map(str::to_owned);
 
-        let quality = name.as_deref().and_then(guess_quality);
+        let quality = name
+            .as_deref()
+            .and_then(guess_quality)
+            .or_else(|| description.as_deref().and_then(guess_quality));
 
         out.push(StreamEntry {
             url,
             info_hash,
             magnet,
             name,
+            description,
             quality,
         });
     }
@@ -316,6 +330,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn normalizes_manifest_urls_and_trailing_slashes() {
+        assert_eq!(
+            normalize_base("https://torrentio.strem.fun/manifest.json"),
+            "https://torrentio.strem.fun"
+        );
+        assert_eq!(normalize_base("https://a.example/"), "https://a.example");
+        assert_eq!(normalize_base("https://a.example"), "https://a.example");
+    }
+
+    #[test]
     fn parses_info_hash_and_name() {
         let json = json!({
             "streams": [
@@ -329,6 +353,24 @@ mod tests {
         assert_eq!(entries[0].url, None);
         assert!(entries[0].is_torrent());
         assert_eq!(entries[0].quality.as_deref(), Some("1080p"));
+    }
+
+    #[test]
+    fn captures_title_description_and_derives_quality() {
+        let json = json!({
+            "streams": [
+                { "name": "Torrentio", "title": "Movie.2160p.WEB-DL.HEVC.DDP5.1.15.5 GB", "infoHash": "ABCDEF0123456789" }
+            ]
+        });
+
+        let entries = parse_stream_response(&json).unwrap();
+        assert_eq!(entries[0].name.as_deref(), Some("Torrentio"));
+        assert_eq!(
+            entries[0].description.as_deref(),
+            Some("Movie.2160p.WEB-DL.HEVC.DDP5.1.15.5 GB")
+        );
+        // Quality is recovered from `title` even though `name` lacks it.
+        assert_eq!(entries[0].quality.as_deref(), Some("4K"));
     }
 
     #[test]

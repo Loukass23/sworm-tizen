@@ -8,6 +8,10 @@ use serde_json::json;
 pub enum AppError {
     NotFound,
     BadRequest(String),
+    /// An upstream provider failed (bad response, parse error, ...).
+    BadGateway(String),
+    /// An upstream provider is reachable but the resource is not ready in time.
+    GatewayTimeout(String),
     Internal(String),
 }
 
@@ -16,6 +20,8 @@ impl AppError {
         match self {
             AppError::NotFound => StatusCode::NOT_FOUND,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            AppError::BadGateway(_) => StatusCode::BAD_GATEWAY,
+            AppError::GatewayTimeout(_) => StatusCode::GATEWAY_TIMEOUT,
             AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -26,6 +32,8 @@ impl std::fmt::Display for AppError {
         match self {
             AppError::NotFound => write!(f, "not found"),
             AppError::BadRequest(message) => write!(f, "{message}"),
+            AppError::BadGateway(message) => write!(f, "{message}"),
+            AppError::GatewayTimeout(message) => write!(f, "{message}"),
             AppError::Internal(message) => write!(f, "{message}"),
         }
     }

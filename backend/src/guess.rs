@@ -107,6 +107,64 @@ pub fn parse_episode(name: &str) -> Option<(i64, i64)> {
     find_exx(name).map(|e| (0, e))
 }
 
+/// Return the byte offset where the first episode marker (`S01E01`, `1x02`,
+/// `E03`) begins, if any. Used to split the series title from its episode
+/// suffix in a flat filename (`Stranger.Things.S01E01` -> title + offset).
+pub fn find_episode_marker(name: &str) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut consider = |idx: usize| {
+        best = Some(best.map_or(idx, |current| current.min(idx)));
+    };
+    if let Some(i) = find_sxxexx_start(name) {
+        consider(i);
+    }
+    if let Some(i) = find_nxn_start(name) {
+        consider(i);
+    }
+    if let Some(i) = find_exx_start(name) {
+        consider(i);
+    }
+    best
+}
+
+/// Derive a series title from a raw filename stem by taking the text before the
+/// first episode marker and cleaning it (`Stranger.Things.S01E01.1080p` ->
+/// `Stranger Things`). Returns `None` when no usable title can be inferred.
+///
+/// This is what rescues a flat library layout (`Shows/Stranger Things S01E01.mp4`)
+/// from falling back to `"Unknown Series"`.
+pub fn series_title_from_stem(stem: &str) -> Option<String> {
+    let prefix = match find_episode_marker(stem) {
+        Some(index) => &stem[..index],
+        None => stem,
+    };
+    let cleaned = clean_title(prefix);
+    let cleaned = strip_trailing_season_token(&cleaned);
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+/// Drop a trailing standalone season token (`Show S01` -> `Show`).
+fn strip_trailing_season_token(title: &str) -> String {
+    let mut tokens: Vec<&str> = title.split_whitespace().collect();
+    while let Some(last) = tokens.last() {
+        let lower = last.to_lowercase();
+        let is_season = lower
+            .strip_prefix('s')
+            .map(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or(false);
+        if is_season {
+            tokens.pop();
+        } else {
+            break;
+        }
+    }
+    tokens.join(" ")
+}
+
 /// Detect a season folder name (`Season 1`, `s01`) and return the number.
 pub fn season_from_dir(name: &str) -> Option<i64> {
     let lower = name.trim().to_lowercase();
@@ -227,4 +285,113 @@ fn find_exx(s: &str) -> Option<i64> {
         i += 1;
     }
     None
+}
+
+/// Byte offset of an `SxxExx` marker, if present.
+fn find_sxxexx_start(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'S' || bytes[i] == b's' {
+            if let Some((_, j)) = parse_digits(s, i + 1) {
+                if j < bytes.len() && (bytes[j] == b'E' || bytes[j] == b'e') {
+                    if parse_digits(s, j + 1).is_some() {
+                        return Some(i);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Byte offset of an `NxN` marker, if present.
+fn find_nxn_start(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            if let Some((_, j)) = parse_digits(s, i) {
+                if j < bytes.len() && (bytes[j] == b'x' || bytes[j] == b'X') {
+                    if parse_digits(s, j + 1).is_some() {
+                        return Some(i);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Byte offset of a standalone `Exx` marker (episode-only), if present.
+fn find_exx_start(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'E' || c == b'e' {
+            let preceded = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if preceded && parse_digits(s, i + 1).is_some() {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_release_style_episode_names() {
+        assert_eq!(parse_episode("Test.Show.S01E01.720p"), Some((1, 1)));
+        assert_eq!(parse_episode("Show.1x05"), Some((1, 5)));
+        assert_eq!(parse_episode("Show.E09"), Some((0, 9)));
+        assert_eq!(parse_episode("No.Marker.Here"), None);
+    }
+
+    #[test]
+    fn series_title_strips_episode_and_release_tags() {
+        assert_eq!(
+            series_title_from_stem("Stranger.Things.S01E01.1080p.WEB").as_deref(),
+            Some("Stranger Things")
+        );
+        assert_eq!(
+            series_title_from_stem("Stranger Things S01E01").as_deref(),
+            Some("Stranger Things")
+        );
+        assert_eq!(
+            series_title_from_stem("Breaking.Bad.1x05.720p").as_deref(),
+            Some("Breaking Bad")
+        );
+        assert_eq!(
+            series_title_from_stem("The.Expanse.E05").as_deref(),
+            Some("The Expanse")
+        );
+    }
+
+    #[test]
+    fn series_title_handles_separated_season_and_episode() {
+        assert_eq!(
+            series_title_from_stem("Some.Show.S01.E04").as_deref(),
+            Some("Some Show")
+        );
+    }
+
+    #[test]
+    fn series_title_returns_none_when_empty() {
+        assert_eq!(series_title_from_stem("S01E01"), None);
+        assert_eq!(series_title_from_stem("   "), None);
+    }
+
+    #[test]
+    fn episode_marker_offset_is_earliest_hit() {
+        assert_eq!(find_episode_marker("Show.S01E02.1080p"), Some(5));
+        assert_eq!(find_episode_marker("Show.1x02"), Some(5));
+        assert_eq!(find_episode_marker("Show Season 1"), None);
+    }
 }

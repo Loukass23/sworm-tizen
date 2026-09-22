@@ -1,15 +1,22 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::Json;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::db::now_ms;
 use crate::error::{AppError, AppResult};
 use crate::providers::{
-    self, DebridProvider, Provider, Resolver, ReqwestTransport, StremioAddon, TorBox,
+    self, DebridProvider, Provider, ProviderError, ReqwestTransport, Resolver, StremioAddon,
+    TorBox,
 };
 use crate::AppState;
+
+/// Debrid links are temporary; refresh them well before they expire.
+const STREAM_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Deserialize)]
 pub struct ResolveRequest {
@@ -38,7 +45,7 @@ pub async fn resolve(
         sources.push(Arc::new(StremioAddon::new(base.clone(), transport.clone())));
     }
 
-    let debrid: Arc<dyn DebridProvider> = match settings.torbox_api_key {
+    let debrid: Arc<dyn DebridProvider> = match settings.torbox_api_key.filter(|k| !k.is_empty()) {
         Some(key) => Arc::new(TorBox::new(key, transport.clone())),
         None => Arc::new(NoopDebrid),
     };
@@ -47,14 +54,147 @@ pub async fn resolve(
     let streams = resolver
         .resolve(&request.target_id, &request.media_type)
         .await
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+        .map_err(map_provider_error)?;
 
     Ok(Json(json!({ "streams": streams })))
 }
 
+/// Map a provider failure onto an HTTP response. A torrent that is not ready in
+/// time becomes `504 Gateway Timeout` (the caller may retry); everything else
+/// upstream becomes `502 Bad Gateway`.
+fn map_provider_error(error: ProviderError) -> AppError {
+    match error {
+        ProviderError::Unavailable(message) => AppError::GatewayTimeout(message),
+        ProviderError::NotFound => AppError::NotFound,
+        ProviderError::Http(message)
+        | ProviderError::Parse(message)
+        | ProviderError::Config(message)
+        | ProviderError::Debrid(message) => AppError::BadGateway(message),
+    }
+}
+
+/// A library item to resolve a playable stream for. Kept free of `MediaDetail`
+/// so it can be built while the database lock is released.
+pub struct StreamTarget {
+    pub title: String,
+    pub year: Option<i64>,
+    /// `movie` or `series`.
+    pub media_type: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub imdb_id: Option<String>,
+}
+
+/// Resolve an external, playable HTTP URL for a media item.
+///
+/// Returns `None` (rather than erroring) whenever resolution is not possible —
+/// no addons configured, no metadata match, or an upstream failure — so the
+/// caller can fall back to the local file.
+pub async fn resolve_stream_url(state: &AppState, target: &StreamTarget) -> Option<String> {
+    let settings = providers::load_settings(&state.db).await;
+    if settings.stremio_addons.is_empty() {
+        return None;
+    }
+
+    let transport = Arc::new(ReqwestTransport::new(state.http.clone()));
+
+    // Stream addons are exactly what the user configured; metadata lookups add
+    // a built-in Cinemeta fallback because stream addons are often stream-only.
+    let stream_addons = build_addons(&settings.stremio_addons, transport.clone());
+    let meta_addons =
+        build_addons(&providers::meta_addon_bases(&settings.stremio_addons), transport.clone());
+
+    let imdb = match target.imdb_id.clone().filter(|id| !id.is_empty()) {
+        Some(id) => id,
+        None => {
+            providers::lookup_imdb_id(
+                &meta_addons,
+                &target.media_type,
+                &target.title,
+                target.year,
+            )
+            .await?
+        }
+    };
+
+    let target_id = providers::build_target_id(
+        &imdb,
+        &target.media_type,
+        target.season,
+        target.episode,
+    );
+
+    if let Some(url) = cached_url(state, &target_id).await {
+        return Some(url);
+    }
+
+    let debrid: Arc<dyn DebridProvider> = match settings.torbox_api_key.filter(|k| !k.is_empty()) {
+        Some(key) => Arc::new(TorBox::new(key, transport.clone())),
+        None => Arc::new(NoopDebrid),
+    };
+
+    let resolved =
+        providers::resolve_target(&stream_addons, debrid, &target_id, &target.media_type).await?;
+
+    store_cache(state, &target_id, &target.media_type, &resolved).await;
+    Some(resolved.url)
+}
+
+fn build_addons(bases: &[String], transport: Arc<ReqwestTransport>) -> Vec<StremioAddon> {
+    bases
+        .iter()
+        .map(|base| StremioAddon::new(base.clone(), transport.clone()))
+        .collect()
+}
+
+async fn cached_url(state: &AppState, target_id: &str) -> Option<String> {
+    let conn = state.db.lock().await;
+    let row = conn
+        .query_row(
+            "SELECT url, cached_at FROM stream_cache WHERE target_id = ?1",
+            [target_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+
+    let (url, cached_at) = row;
+    let ttl_ms = STREAM_CACHE_TTL.as_millis() as i64;
+    if now_ms() - cached_at < ttl_ms {
+        Some(url)
+    } else {
+        None
+    }
+}
+
+async fn store_cache(
+    state: &AppState,
+    target_id: &str,
+    media_type: &str,
+    stream: &providers::ResolvedStream,
+) {
+    let conn = state.db.lock().await;
+    let _ = conn.execute(
+        "INSERT INTO stream_cache (target_id, media_type, url, via, quality, cached_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(target_id) DO UPDATE SET \
+            media_type = excluded.media_type, url = excluded.url, via = excluded.via, \
+            quality = excluded.quality, cached_at = excluded.cached_at",
+        rusqlite::params![
+            target_id,
+            media_type,
+            stream.url,
+            stream.via,
+            stream.quality,
+            now_ms(),
+        ],
+    );
+}
+
 /// Placeholder debrid used when no API key is configured; torrent entries are
 /// silently skipped by the resolver.
-struct NoopDebrid;
+pub(crate) struct NoopDebrid;
 
 #[async_trait::async_trait]
 impl DebridProvider for NoopDebrid {
@@ -71,3 +211,5 @@ impl DebridProvider for NoopDebrid {
         ))
     }
 }
+
+

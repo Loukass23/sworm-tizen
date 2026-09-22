@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ *
+ * TV shell baseline
+ * ------------------------------------------------------------------ */
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root,
+.tv-root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  /* The app owns its scroll containers; the document itself never scrolls. */
+  overflow: hidden;
+  background-color: #0a0a0a;
+  color: #fafafa;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Remote-only input: suppress selection and tap highlights. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  /* Smooth scrolling is janky on TV WebKit; keep it instant. */
+  scroll-behavior: auto;
+}
+
+/* ------------------------------------------------------------------ *
+ * Spatial-navigation focus treatment
+ *
+ * Only compositor-friendly properties (transform / background-color /
+ * outline-color) are animated. Nothing here changes box geometry, so a
+ * focus move never triggers layout — critical for single-threaded TV
+ * WebKit engines during rapid D-pad navigation.
+ * ------------------------------------------------------------------ */
+.tv-focusable {
+  outline: 3px solid transparent;
+  outline-offset: 3px;
+  transition:
+    transform 120ms ease-out,
+    background-color 120ms ease-out,
+    outline-color 120ms ease-out;
+}
+
+.tv-focusable[data-focused="true"] {
+  outline-color: #22d3ee;
+  background-color: rgba(34, 211, 238, 0.08);
+  transform: scale(1.03);
+  z-index: 10;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-focusable {
+    transition: none;
+  }
+}

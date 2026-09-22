@@ -1,0 +1,24 @@
+services:
+  sworm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sworm:latest
+    container_name: sworm
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      SWORM_BIND: "0.0.0.0:8080"
+      SWORM_MEDIA_ROOT: "/data/media"
+      SWORM_CLIENT_DIST: "/app/client/dist"
+      RUST_LOG: "info"
+    volumes:
+      # Read-only media bind mount. Override on the host with MEDIA_PATH=/srv/media.
+      - "${MEDIA_PATH:-/srv/sworm/media}:/data/media:ro"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

@@ -1,0 +1,35 @@
+# Node / pnpm
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+
+# Rust build output (Cargo.lock IS committed for the binary crate)
+/target
+**/target/
+**/*.rs.bk
+
+# Vite / client build output
+client/dist/
+dist/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Tizen / WebOS packaging artifacts
+*.wgt
+*.tpk
+client/wgt/
+client/dist/.buildResult/

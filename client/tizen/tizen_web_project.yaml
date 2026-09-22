@@ -1,0 +1,44 @@
+# Tizen web project descriptor used by Tizen Studio / the Tizen VS Code extension.
+# The actual package content is produced by Vite into ../dist and synced here by
+# scripts/tizen-sync.mjs.
+
+# Project type [web_app, test_runner]
+project_type: web_app
+
+# Default profile and Tizen API version
+profile: tv-samsung
+api_version: "9.0"
+
+# Build type [Debug/ Release/ Test]
+build_type: Release
+
+# Output name for the generated .wgt
+output_name: Sworm
+
+# Output path for build ("" = project directory)
+output_path: ""
+
+# Disable Tizen size optimization; Vite already minifies the bundle.
+opt: false
+
+# Signing profile used for packaging.
+# "" = active signing profile; "." = default signing profile.
+signing_profile: ""
+
+trust_anchor: []
+
+# Explicit file list is unnecessary because opt is disabled; assets are emitted
+# by Vite with hashed names.
+files: []
+
+# Files excluded from the package.
+excludes:
+  - .buildResult/*
+  - .project
+  - .tproject
+  - tizen_web_project.yaml
+  - .sign/*
+  - .git/*
+  - .DS_Store
+
+deps: []

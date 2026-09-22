@@ -1,0 +1,24 @@
+# Rust
+target
+**/target
+
+# Node
+node_modules
+**/node_modules
+.pnpm-store
+
+# Client build output (rebuilt inside the image)
+client/dist
+
+# VCS / CI / local
+.git
+.github
+logs
+*.log
+.env
+.env.*
+
+# Docker
+Dockerfile
+docker-compose.yaml
+.dockerignore

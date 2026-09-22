@@ -10,6 +10,8 @@ pub mod scanner;
 use std::sync::Arc;
 
 use axum::Router;
+
+use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
 pub use config::Config;
@@ -26,8 +28,21 @@ pub struct AppState {
 
 /// Build the full router: API routes + SPA static fallback.
 pub fn app(state: AppState) -> Router {
-    let index_html = state.config.client_dist.join("index.html");
-    let serve_client = ServeDir::new(&state.config.client_dist).not_found_service(ServeFile::new(index_html));
+    // 1. Define a permissive CORS layer for development
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
 
-    api::router().fallback_service(serve_client).with_state(state)
+    let index_html = state.config.client_dist.join("index.html");
+
+    // 2. Use .fallback() instead of .not_found_service()
+    let serve_client =
+        ServeDir::new(&state.config.client_dist).fallback(ServeFile::new(index_html));
+
+    // 3. Remove the dangling Router::new() and chain directly
+    api::router()
+        .fallback_service(serve_client)
+        .layer(cors)
+        .with_state(state)
 }

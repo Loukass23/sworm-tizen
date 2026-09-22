@@ -1,3 +1,5 @@
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
 export type MediaKind = "movie" | "episode"
 
 export interface Progress {
@@ -83,9 +85,9 @@ async function request<T>(url: string): Promise<T> {
 }
 
 export function fetchLibrary(params: LibraryQuery): Promise<LibraryPage> {
-  return request<LibraryPage>(`/api/v1/library${buildQuery(params)}`)
+  return request<LibraryPage>(`${BASE_URL}/api/v1/library${buildQuery(params)}`)
 }
 
 export function fetchMediaDetail(id: number): Promise<MediaDetail> {
-  return request<MediaDetail>(`/api/v1/media/${id}`)
+  return request<MediaDetail>(`${BASE_URL}/api/v1/media/${id}`)
 }

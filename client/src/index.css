@@ -49,9 +49,18 @@ body {
   z-index: 10;
 }
 
+.card[data-focused="true"] {
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tv-focusable {
-    transition: none;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -162,6 +171,12 @@ body {
   padding: 0 72px;
 }
 
+/* Skipped entirely by the compositor while far offscreen. */
+.shelf.is-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
 .shelf__title {
   margin: 20px 0 16px;
   font-size: 26px;
@@ -169,20 +184,28 @@ body {
   color: #e5e5e5;
 }
 
+/*
+ * The row is a fixed viewport; the inner track is panned with translate3d.
+ * `overflow: clip` (not scroll/auto) guarantees no native horizontal scroll
+ * container is ever created. The clip margin lets the focused card's scale and
+ * focus ring bleed past the edge instead of being cut off.
+ */
 .shelf__row {
-  display: flex;
-  gap: 20px;
-  overflow-x: auto;
+  position: relative;
+  overflow: hidden;
+  overflow: clip;
+  overflow-clip-margin: 32px;
   padding: 12px 0 20px;
-  scrollbar-width: none;
 }
 
-.shelf__row::-webkit-scrollbar {
-  display: none;
+.shelf__track {
+  display: flex;
+  gap: var(--card-gap, 20px);
+  width: max-content;
 }
 
 .card {
-  width: 280px;
+  width: var(--card-w, 280px);
   flex: 0 0 auto;
 }
 
@@ -202,7 +225,6 @@ body {
   color: rgba(255, 255, 255, 0.9);
   opacity: 0;
   transition: opacity 120ms ease-out;
-  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.6));
 }
 
 .card[data-focused="true"] .card__play {

@@ -22,7 +22,6 @@ services:
 
     volumes:
       - /media:/media:ro
-
       - /srv/sworm/data:/data:rw
 
     healthcheck:

@@ -17,7 +17,7 @@ services:
       SWORM_CLIENT_DIST: "/app/public"
       # Replace <YOUR_LAN_IP> with the host's LAN IP so Smart Hub preview
       # tiles (image_url / stream URLs) resolve from the TV.
-      SWORM_PUBLIC_URL: "http://<YOUR_LAN_IP>:8080"
+      SWORM_PUBLIC_URL: "http://192.168.178.89:8080"
       RUST_LOG: "info"
 
     volumes:

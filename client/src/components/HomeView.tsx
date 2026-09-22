@@ -1,7 +1,10 @@
-import { useEffect } from "react"
-import { setFocus } from "@/lib/navigation"
+import { useCallback, useEffect, useState } from "react"
+import { getCurrentFocusKey, setFocus, useBackKey } from "@/lib/navigation"
 import { Hero } from "./Hero"
 import { Shelf } from "./Shelf"
+import { SkeletonShelf } from "./SkeletonShelf"
+import { OfflineState } from "./OfflineState"
+import { ExitDialog } from "./ExitDialog"
 import type { MediaSummary } from "@/lib/api"
 import { formatDuration } from "@/lib/theme"
 
@@ -10,8 +13,12 @@ interface HomeViewProps {
   movies: MediaSummary[]
   series: MediaSummary[]
   hero: MediaSummary | null
+  loading: boolean
+  loadError: boolean
+  restoreId: number | null
   onHeroChange: (item: MediaSummary) => void
   onSelect: (item: MediaSummary) => void
+  onRetry: () => void
 }
 
 export function HomeView({
@@ -19,16 +26,69 @@ export function HomeView({
   movies,
   series,
   hero,
+  loading,
+  loadError,
+  restoreId,
   onHeroChange,
   onSelect,
+  onRetry,
 }: HomeViewProps) {
-  const firstId = continueWatching[0]?.id ?? movies[0]?.id ?? series[0]?.id
+  const [showExit, setShowExit] = useState(false)
 
+  const isEmpty = continueWatching.length === 0 && movies.length === 0 && series.length === 0
+  const firstId = continueWatching[0]?.id ?? movies[0]?.id ?? series[0]?.id
+  const restoreExists =
+    restoreId != null &&
+    (continueWatching.some((item) => item.id === restoreId) ||
+      movies.some((item) => item.id === restoreId) ||
+      series.some((item) => item.id === restoreId))
+  const targetId = restoreExists ? restoreId : firstId
+
+  // Restore focus to the card that launched playback, else the first card.
   useEffect(() => {
-    if (firstId != null) {
-      void setFocus(`card-${firstId}`)
-    }
+    if (targetId != null) void setFocus(`card-${targetId}`)
+  }, [targetId])
+
+  const focusFirst = useCallback(() => {
+    if (firstId != null) void setFocus(`card-${firstId}`)
   }, [firstId])
+
+  const cancelExit = useCallback(() => {
+    setShowExit(false)
+    focusFirst()
+  }, [focusFirst])
+
+  const confirmExit = useCallback(() => {
+    const app = window.tizen?.application?.getCurrentApplication?.()
+    if (app?.exit) {
+      try {
+        app.exit()
+        return
+      } catch {
+        // Fall through to closing the dialog on non-Tizen hosts.
+      }
+    }
+    setShowExit(false)
+  }, [])
+
+  // Back key: close dialog → retry when offline → jump to top shelf → confirm exit.
+  useBackKey(() => {
+    if (showExit) {
+      setShowExit(false)
+      focusFirst()
+      return
+    }
+    if (loadError) {
+      onRetry()
+      return
+    }
+    const current = getCurrentFocusKey()
+    if (firstId != null && current !== `card-${firstId}`) {
+      void setFocus(`card-${firstId}`)
+    } else {
+      setShowExit(true)
+    }
+  })
 
   return (
     <div className="home">
@@ -36,17 +96,48 @@ export function HomeView({
       <div className="home__scroll">
         <Spotlight item={hero} />
         <div className="shelves">
-          {continueWatching.length > 0 && (
-            <Shelf title="Continue Watching" items={continueWatching} onFocusItem={onHeroChange} onSelect={onSelect} />
-          )}
-          {movies.length > 0 && (
-            <Shelf title="Movies" items={movies} onFocusItem={onHeroChange} onSelect={onSelect} />
-          )}
-          {series.length > 0 && (
-            <Shelf title="Series" items={series} onFocusItem={onHeroChange} onSelect={onSelect} />
+          {loadError ? (
+            <OfflineState onRetry={onRetry} />
+          ) : loading && isEmpty ? (
+            <>
+              <SkeletonShelf title="Continue Watching" />
+              <SkeletonShelf title="Movies" />
+              <SkeletonShelf title="Series" />
+            </>
+          ) : (
+            <>
+              {continueWatching.length > 0 && (
+                <Shelf
+                  title="Continue Watching"
+                  items={continueWatching}
+                  initialFocusedId={restoreId}
+                  onFocusItem={onHeroChange}
+                  onSelect={onSelect}
+                />
+              )}
+              {movies.length > 0 && (
+                <Shelf
+                  title="Movies"
+                  items={movies}
+                  initialFocusedId={restoreId}
+                  onFocusItem={onHeroChange}
+                  onSelect={onSelect}
+                />
+              )}
+              {series.length > 0 && (
+                <Shelf
+                  title="Series"
+                  items={series}
+                  initialFocusedId={restoreId}
+                  onFocusItem={onHeroChange}
+                  onSelect={onSelect}
+                />
+              )}
+            </>
           )}
         </div>
       </div>
+      {showExit && <ExitDialog onCancel={cancelExit} onConfirm={confirmExit} />}
     </div>
   )
 }

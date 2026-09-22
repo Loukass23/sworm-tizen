@@ -4,6 +4,8 @@ import "./index.css"
 import "./lib/navigation"
 import { initTizenDeepLink } from "@/services/tizenDeepLink"
 import { initPerfMonitor } from "@/lib/perf"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { AvPlayOutlet } from "@/components/player/AvPlayOutlet"
 import App from "@/App.tsx"
 
 const container = document.getElementById("root")
@@ -17,8 +19,21 @@ initTizenDeepLink()
 // Start the debug-gated frame-timing harness (no-op unless explicitly enabled).
 initPerfMonitor()
 
+// Surface (but never crash on) stray async/runtime failures.
+window.addEventListener("unhandledrejection", (event) => {
+  console.error("Unhandled promise rejection", event.reason)
+})
+window.addEventListener("error", (event) => {
+  console.error("Unhandled error", event.error ?? event.message)
+})
+
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <AvPlayOutlet />
+      <div className="app-ui">
+        <App />
+      </div>
+    </ErrorBoundary>
   </StrictMode>,
 )

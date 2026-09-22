@@ -26,6 +26,16 @@ pub async fn list(
     let page = query.page.unwrap_or(1).max(1);
     let per_page = query.per_page.unwrap_or(50).clamp(1, 200);
 
+    // Optional absolute base for generated placeholder URLs. When unset the URL
+    // stays relative, which works through the Vite dev proxy; on-device
+    // `SWORM_PUBLIC_URL` is set so the TV can resolve it.
+    let base = state
+        .config
+        .public_url
+        .clone()
+        .map(|u| u.trim_end_matches('/').to_owned())
+        .unwrap_or_default();
+
     let sort_col = match query.sort.as_deref() {
         None | Some("added_at") => "m.added_at",
         Some("updated_at") => "m.updated_at",
@@ -114,7 +124,8 @@ pub async fn list(
             "SELECT m.id, m.kind, m.title, m.year, m.resolution, m.duration_ms, m.added_at, \
              CASE WHEN fav.media_id IS NULL THEN 0 ELSE 1 END, \
              ps.position_ms, ps.duration_ms, ps.completed, \
-             s2.title, m.season_number, m.episode_number \
+             s2.title, m.season_number, m.episode_number, \
+             m.poster_url, m.backdrop_url, s2.poster_url, s2.backdrop_url \
              FROM media_items m \
              JOIN libraries l ON l.id = m.library_id \
              LEFT JOIN favorites fav ON fav.media_id = m.id \
@@ -140,6 +151,10 @@ pub async fn list(
             let series_title = r.get::<_, Option<String>>(11)?;
             let season_number = r.get::<_, Option<i64>>(12)?;
             let episode_number = r.get::<_, Option<i64>>(13)?;
+            let media_poster = r.get::<_, Option<String>>(14)?;
+            let media_backdrop = r.get::<_, Option<String>>(15)?;
+            let series_poster = r.get::<_, Option<String>>(16)?;
+            let series_backdrop = r.get::<_, Option<String>>(17)?;
 
             let progress = position_ms.map(|p| Progress {
                 position_ms: p,
@@ -154,7 +169,18 @@ pub async fn list(
                 year,
                 resolution,
                 duration_ms,
-                poster_url: None,
+                poster_url: Some(crate::models::artwork_or_placeholder(
+                    media_poster.or(series_poster),
+                    &base,
+                    id,
+                    "poster",
+                )),
+                backdrop_url: Some(crate::models::artwork_or_placeholder(
+                    media_backdrop.or(series_backdrop),
+                    &base,
+                    id,
+                    "backdrop",
+                )),
                 series_title,
                 season_number,
                 episode_number,

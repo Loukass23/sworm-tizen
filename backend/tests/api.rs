@@ -187,6 +187,37 @@ async fn rescan_removes_deleted_files() {
 }
 
 #[tokio::test]
+async fn library_items_always_expose_artwork_urls() {
+    let h = harness().await;
+    let movies = h.media.path().join("Movies");
+    std::fs::create_dir_all(&movies).unwrap();
+    std::fs::write(movies.join("Inception (2010) 1080p.mp4"), b"x").unwrap();
+    scanner::scan(&h.db, &h.config).await.unwrap();
+
+    let (status, body) = get(&h.router, "/api/v1/library?kind=movie").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let poster = v["items"][0]["poster_url"].as_str().unwrap();
+    let backdrop = v["items"][0]["backdrop_url"].as_str().unwrap();
+    assert!(poster.ends_with("/poster"), "unexpected poster: {poster}");
+    assert!(backdrop.ends_with("/backdrop"), "unexpected backdrop: {backdrop}");
+}
+
+#[tokio::test]
+async fn backdrop_placeholder_endpoint_returns_svg() {
+    let h = harness().await;
+    let movies = h.media.path().join("Movies");
+    std::fs::create_dir_all(&movies).unwrap();
+    std::fs::write(movies.join("Inception (2010) 1080p.mp4"), b"x").unwrap();
+    scanner::scan(&h.db, &h.config).await.unwrap();
+
+    let (status, body) = get(&h.router, "/api/v1/media/1/backdrop").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("<svg"));
+    assert!(String::from_utf8_lossy(&body).contains("1920"));
+}
+
+#[tokio::test]
 async fn stream_resolve_requires_configured_addons() {
     let h = harness().await;
 

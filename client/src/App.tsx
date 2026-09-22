@@ -14,32 +14,45 @@ const EMPTY_SHELVES: Shelves = { continueWatching: [], movies: [], series: [] }
 
 export default function App() {
   const [shelves, setShelves] = useState<Shelves>(EMPTY_SHELVES)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [reloadToken, setReloadToken] = useState(0)
   const [hero, setHero] = useState<MediaSummary | null>(null)
   const [activeMedia, setActiveMedia] = useState<MediaDetail | null>(null)
+  // Card that launched playback, so Home can restore focus on return.
+  const [restoreId, setRestoreId] = useState<number | null>(null)
 
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      try {
-        const [continueWatching, movies, series] = await Promise.all([
-          fetchLibrary({ progress: "resume", sort: "progress", per_page: 20 }),
-          fetchLibrary({ kind: "movie", sort: "added_at", per_page: 20 }),
-          fetchLibrary({ kind: "series", sort: "added_at", per_page: 20 }),
-        ])
-        if (!cancelled) {
-          setShelves({
-            continueWatching: continueWatching.items,
-            movies: movies.items,
-            series: series.items,
-          })
-        }
-      } catch (error) {
-        console.error("failed to load library", error)
+      const [continueWatching, movies, series] = await Promise.allSettled([
+        fetchLibrary({ progress: "resume", sort: "progress", per_page: 20 }),
+        fetchLibrary({ kind: "movie", sort: "added_at", per_page: 20 }),
+        fetchLibrary({ kind: "series", sort: "added_at", per_page: 20 }),
+      ])
+      if (cancelled) return
+
+      const results = [continueWatching, movies, series]
+      if (results.every((result) => result.status === "rejected")) {
+        setLoadError(true)
+      } else {
+        setShelves({
+          continueWatching: continueWatching.status === "fulfilled" ? continueWatching.value.items : [],
+          movies: movies.status === "fulfilled" ? movies.value.items : [],
+          series: series.status === "fulfilled" ? series.value.items : [],
+        })
+        setLoadError(false)
       }
+      setLoading(false)
     })()
     return () => {
       cancelled = true
     }
+  }, [reloadToken])
+
+  const reloadLibrary = useCallback(() => {
+    setLoading(true)
+    setReloadToken((token) => token + 1)
   }, [])
 
   const loadDetail = useCallback(async (id: number) => {
@@ -53,6 +66,7 @@ export default function App() {
 
   const openPlayer = useCallback(
     (item: MediaSummary) => {
+      setRestoreId(item.id)
       void loadDetail(item.id)
     },
     [loadDetail],
@@ -78,8 +92,12 @@ export default function App() {
       movies={shelves.movies}
       series={shelves.series}
       hero={hero}
+      loading={loading}
+      loadError={loadError}
+      restoreId={restoreId}
       onHeroChange={setHero}
       onSelect={openPlayer}
+      onRetry={reloadLibrary}
     />
   )
 }

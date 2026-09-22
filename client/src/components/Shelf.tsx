@@ -15,6 +15,8 @@ import { useRafCallback } from "@/lib/raf"
 interface ShelfProps {
   title: string
   items: MediaSummary[]
+  /** Item id to restore focus to on mount (e.g. the card that launched playback). */
+  initialFocusedId?: number | null
   onFocusItem: (item: MediaSummary) => void
   onSelect: (item: MediaSummary) => void
 }
@@ -26,18 +28,32 @@ interface ShelfProps {
  *  * The row track is moved with a single `translate3d` — never `scrollLeft`.
  *  * The pan offset is derived purely from the focused index + measured
  *    viewport, then committed inside one coalescing `requestAnimationFrame`.
- *  * Only the visible window (+ overscan) is mounted. Focus keys derive from the
- *    item id, so unmounting/remounting a window never changes a card's identity
- *    and the spatial-navigation registry stays consistent.
+ *  * Only the visible window (+ overscan) is mounted. Unmounting the offscreen
+ *    slice also releases its `<img>` nodes (VRAM bound); focus keys derive from
+ *    the item id, so window shifts never change a card's identity.
  *  * Far-offscreen shelves opt into `content-visibility: auto` (with an
  *    intrinsic size) to skip layout/paint entirely.
  *
+ * Focus memory (Phase 4): `focusedIndex` lives in this component, so moving
+ * focus vertically between rows preserves each row's horizontal position. The
+ * index is seeded from `initialFocusedId` when returning from the player.
+ *
  * Memoized so a Hero backdrop update never re-renders the catalogue.
  */
-export const Shelf = memo(function Shelf({ title, items, onFocusItem, onSelect }: ShelfProps) {
+export const Shelf = memo(function Shelf({
+  title,
+  items,
+  initialFocusedId,
+  onFocusItem,
+  onSelect,
+}: ShelfProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
-  const [focusedIndex, setFocusedIndex] = useState(0)
+  const [focusedIndex, setFocusedIndex] = useState(() => {
+    if (initialFocusedId == null) return 0
+    const index = items.findIndex((item) => item.id === initialFocusedId)
+    return index >= 0 ? index : 0
+  })
   const [viewportWidth, setViewportWidth] = useState(0)
   const [deferred, setDeferred] = useState(false)
   const schedule = useRafCallback()
@@ -106,7 +122,11 @@ export const Shelf = memo(function Shelf({ title, items, onFocusItem, onSelect }
   } as CSSProperties
 
   return (
-    <section className={`shelf${deferred ? " is-deferred" : ""}`} style={shelfStyle}>
+    <section
+      className={`shelf${deferred ? " is-deferred" : ""}`}
+      style={shelfStyle}
+      aria-label={title}
+    >
       <h2 className="shelf__title">{title}</h2>
       <div ref={rowRef} className="shelf__row">
         <div ref={trackRef} className="shelf__track">

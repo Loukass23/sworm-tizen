@@ -12,13 +12,21 @@ pub async fn detail(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<MediaDetail>> {
+    let base = state
+        .config
+        .public_url
+        .clone()
+        .map(|u| u.trim_end_matches('/').to_owned())
+        .unwrap_or_default();
+
     let conn = state.db.lock().await;
 
     let row = conn
         .query_row(
             "SELECT m.kind, m.title, m.year, m.resolution, m.duration_ms, m.width, m.height, \
                     m.size_bytes, m.mime_type, m.relative_path, m.season_number, m.episode_number, \
-                    m.series_id, m.added_at, m.updated_at, s.title \
+                    m.series_id, m.added_at, m.updated_at, s.title, \
+                    m.poster_url, m.backdrop_url, s.poster_url, s.backdrop_url \
              FROM media_items m LEFT JOIN series s ON s.id = m.series_id WHERE m.id = ?1",
             [id],
             |r| {
@@ -39,6 +47,10 @@ pub async fn detail(
                     r.get::<_, i64>(13)?,
                     r.get::<_, i64>(14)?,
                     r.get::<_, Option<String>>(15)?,
+                    r.get::<_, Option<String>>(16)?,
+                    r.get::<_, Option<String>>(17)?,
+                    r.get::<_, Option<String>>(18)?,
+                    r.get::<_, Option<String>>(19)?,
                 ))
             },
         )
@@ -62,6 +74,10 @@ pub async fn detail(
         added_at,
         updated_at,
         series_title,
+        media_poster,
+        media_backdrop,
+        series_poster,
+        series_backdrop,
     ) = row;
 
     let kind = MediaKind::parse(&kind_str)
@@ -86,6 +102,18 @@ pub async fn detail(
         size_bytes,
         mime_type,
         stream_url: format!("/media/{}", crate::models::encode_path(&relative_path)),
+        poster_url: Some(crate::models::artwork_or_placeholder(
+            media_poster.or(series_poster),
+            &base,
+            id,
+            "poster",
+        )),
+        backdrop_url: Some(crate::models::artwork_or_placeholder(
+            media_backdrop.or(series_backdrop),
+            &base,
+            id,
+            "backdrop",
+        )),
         season_number,
         episode_number,
         series_id,
@@ -103,15 +131,17 @@ pub async fn series_detail(
 ) -> AppResult<Json<SeriesDetail>> {
     let conn = state.db.lock().await;
 
-    let (title, year, overview) = conn
+    let (title, year, overview, poster_url, backdrop_url) = conn
         .query_row(
-            "SELECT title, year, overview FROM series WHERE id = ?1",
+            "SELECT title, year, overview, poster_url, backdrop_url FROM series WHERE id = ?1",
             [id],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<i64>>(1)?,
                     r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
                 ))
             },
         )
@@ -186,12 +216,24 @@ pub async fn series_detail(
         .map(|(number, episodes)| Season { number, episodes })
         .collect();
 
+    let base = state
+        .config
+        .public_url
+        .clone()
+        .map(|u| u.trim_end_matches('/').to_owned())
+        .unwrap_or_default();
+
     Ok(Json(SeriesDetail {
         id,
         title,
         year,
         overview,
-        poster_url: None,
+        poster_url: Some(
+            poster_url.unwrap_or_else(|| format!("{base}/api/v1/series/{id}/poster")),
+        ),
+        backdrop_url: Some(
+            backdrop_url.unwrap_or_else(|| format!("{base}/api/v1/series/{id}/backdrop")),
+        ),
         seasons,
     }))
 }

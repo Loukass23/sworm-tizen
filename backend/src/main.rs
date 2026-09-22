@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sworm_backend::{app, config::Config, db::Database, scanner, AppState};
+use sworm_backend::{app, artwork, config::Config, db::Database, scanner, AppState};
 
 #[tokio::main]
 async fn main() {
@@ -15,16 +15,18 @@ async fn main() {
         .await
         .expect("failed to open database");
 
+    let http = reqwest::Client::new();
     let state = AppState {
         db: db.clone(),
         config: Arc::new(config.clone()),
-        http: reqwest::Client::new(),
+        http: http.clone(),
     };
 
     // Initial scan in the background so the server binds immediately.
     tokio::spawn({
         let db = db.clone();
         let config = config.clone();
+        let http = http.clone();
         async move {
             match scanner::scan(&db, &config).await {
                 Ok(summary) => tracing::info!("initial scan complete: {summary:?}"),
@@ -36,6 +38,10 @@ async fn main() {
                     Err(e) => tracing::warn!("ffprobe enrichment failed: {e}"),
                 }
             }
+            match artwork::enrich(&db, &http).await {
+                Ok(n) => tracing::info!("artwork enrichment updated {n} items"),
+                Err(e) => tracing::warn!("artwork enrichment failed: {e}"),
+            }
         }
     });
 
@@ -43,13 +49,20 @@ async fn main() {
     tokio::spawn({
         let db = db.clone();
         let config = config.clone();
+        let http = http.clone();
         async move {
             let mut ticker = tokio::time::interval(config.rescan_interval);
             ticker.tick().await; // skip the immediate first tick
             loop {
                 ticker.tick().await;
-                if let Err(e) = scanner::scan(&db, &config).await {
-                    tracing::warn!("rescan failed: {e}");
+                match scanner::scan(&db, &config).await {
+                    Ok(summary) if summary.added > 0 || summary.updated > 0 => {
+                        if let Err(e) = artwork::enrich(&db, &http).await {
+                            tracing::warn!("artwork enrichment failed: {e}");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("rescan failed: {e}"),
                 }
             }
         }

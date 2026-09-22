@@ -16,6 +16,7 @@ export interface MediaSummary {
   resolution: string | null
   duration_ms: number | null
   poster_url: string | null
+  backdrop_url: string | null
   series_title: string | null
   season_number: number | null
   episode_number: number | null
@@ -36,6 +37,8 @@ export interface MediaDetail {
   size_bytes: number
   mime_type: string
   stream_url: string
+  poster_url: string | null
+  backdrop_url: string | null
   season_number: number | null
   episode_number: number | null
   series_id: number | null
@@ -76,18 +79,107 @@ function buildQuery(params: LibraryQuery): string {
   return qs ? `?${qs}` : ""
 }
 
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    url: string,
+  ) {
+    super(`Request failed (${status}): ${url}`)
+    this.name = "ApiError"
+  }
+}
+
+const RETRY_ATTEMPTS = 4
+const RETRY_BASE_DELAY_MS = 500
+
+function isRetryable(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.status === 0 || error.status === 429 || error.status >= 500
+  }
+  return true
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
 async function request<T>(url: string): Promise<T> {
-  const response = await fetch(url, { headers: { Accept: "application/json" } })
+  let response: Response
+  try {
+    response = await fetch(url, { headers: { Accept: "application/json" } })
+  } catch {
+    // Network-level failure (server down / offline).
+    throw new ApiError(0, url)
+  }
   if (!response.ok) {
-    throw new Error(`Request failed (${response.status}): ${url}`)
+    throw new ApiError(response.status, url)
   }
   return (await response.json()) as T
 }
 
+/** Retry with exponential backoff for transient/network failures. */
+async function requestWithRetry<T>(url: string, attempts = RETRY_ATTEMPTS): Promise<T> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await request<T>(url)
+    } catch (error) {
+      lastError = error
+      if (attempt === attempts - 1 || !isRetryable(error)) break
+      await delay(RETRY_BASE_DELAY_MS * 2 ** attempt)
+    }
+  }
+  throw lastError
+}
+
 export function fetchLibrary(params: LibraryQuery): Promise<LibraryPage> {
-  return request<LibraryPage>(`${BASE_URL}/api/v1/library${buildQuery(params)}`)
+  return requestWithRetry<LibraryPage>(`${BASE_URL}/api/v1/library${buildQuery(params)}`)
 }
 
 export function fetchMediaDetail(id: number): Promise<MediaDetail> {
-  return request<MediaDetail>(`${BASE_URL}/api/v1/media/${id}`)
+  return requestWithRetry<MediaDetail>(`${BASE_URL}/api/v1/media/${id}`)
+}
+
+/**
+ * Resolve a backend-relative URL (e.g. `/media/foo.mp4`) into an absolute one.
+ *
+ * Tizen's `webapis.avplay.open()` strictly requires an absolute URL with a
+ * scheme, so a relative stream path must be prefixed with the configured API
+ * base (or, failing that, the document origin).
+ */
+export function toAbsoluteUrl(url: string): string {
+  if (!url) return url
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) || url.startsWith("//")) return url
+
+  const base =
+    BASE_URL ||
+    (typeof window !== "undefined" && window.location.protocol.startsWith("http")
+      ? window.location.origin
+      : "")
+
+  if (!base) return url
+  return `${base.replace(/\/+$/, "")}${url.startsWith("/") ? "" : "/"}${url}`
+}
+
+export interface ProgressInput {
+  media_id: number
+  position_ms: number
+  duration_ms: number | null
+  completed: boolean
+}
+
+/**
+ * Persist playback position. Fire-and-forget: a failed save must never break
+ * playback, so errors are swallowed.
+ */
+export async function savePlaybackProgress(input: ProgressInput): Promise<void> {
+  try {
+    await fetch(`${BASE_URL}/api/v1/playback/progress`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(input),
+    })
+  } catch {
+    // Offline / server down — resume state is best-effort.
+  }
 }

@@ -85,6 +85,19 @@ CREATE TABLE IF NOT EXISTS anime_cache (
     cached_at   INTEGER NOT NULL,
     PRIMARY KEY (source, external_id)
 );
+
+-- Resolved artwork (poster/backdrop) keyed by a normalized title + year so the
+-- same lookup is not repeated across every episode of a series, and so a failed
+-- match is not retried on every scan.
+CREATE TABLE IF NOT EXISTS artwork_cache (
+    kind        TEXT NOT NULL,
+    title_key   TEXT NOT NULL,
+    year        INTEGER NOT NULL DEFAULT 0,
+    poster_url  TEXT,
+    backdrop_url TEXT,
+    cached_at   INTEGER NOT NULL,
+    PRIMARY KEY (kind, title_key, year)
+);
 "#;
 
 /// A single long-lived SQLite connection guarded by a tokio mutex.
@@ -132,6 +145,13 @@ impl Database {
             guard
                 .execute_batch(SCHEMA)
                 .map_err(|e| AppError::Internal(format!("apply schema: {e}")))?;
+            // Lightweight idempotent migrations: `CREATE TABLE IF NOT EXISTS`
+            // cannot add columns to tables created by an older schema, so new
+            // columns are added explicitly when missing.
+            ensure_column(&guard, "media_items", "poster_url", "TEXT")?;
+            ensure_column(&guard, "media_items", "backdrop_url", "TEXT")?;
+            ensure_column(&guard, "series", "poster_url", "TEXT")?;
+            ensure_column(&guard, "series", "backdrop_url", "TEXT")?;
         }
         Ok(db)
     }
@@ -147,4 +167,40 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Add a column only if the table does not already have it. Errors if the
+/// column is missing and cannot be added.
+fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> AppResult<()> {
+    let exists = {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .map_err(|e| AppError::Internal(format!("pragma {table}: {e}")))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| AppError::Internal(format!("pragma rows: {e}")))?;
+        let mut found = false;
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| AppError::Internal(format!("pragma next: {e}")))?
+        {
+            let name: String = row
+                .get(1)
+                .map_err(|e| AppError::Internal(format!("pragma name: {e}")))?;
+            if name.eq_ignore_ascii_case(column) {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+
+    if !exists {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"),
+            [],
+        )
+        .map_err(|e| AppError::Internal(format!("add column {table}.{column}: {e}")))?;
+    }
+    Ok(())
 }

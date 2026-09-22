@@ -3,7 +3,7 @@
 A self-hosted media platform built on a **thin client / thick server** model (KROMA-style architecture, Harbor-style UI). A lightweight Rust backend does all the heavy lifting (indexing, direct-play streaming, metadata, debrid providers) while a React client runs fluidly on low-power TV processors with full D-pad (spatial) navigation.
 
 - **Zero transcoding** — media is delivered over HTTP byte-range requests (RFC 9110) and hardware-decoded by the client.
-- **Single-port deployment** — the Rust server serves the API, raw media streams, *and* the React web UI on one port.
+- **Single-port deployment** — the Rust server serves the API, raw media streams, _and_ the React web UI on one port.
 
 ---
 
@@ -20,43 +20,50 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
                                       └─────────────────────────────────────┘
 ```
 
-| Component | Path | Stack |
-|-----------|------|-------|
-| Backend | `backend/` | Rust, Axum, Tokio, Tower-HTTP, SQLite (`rusqlite`, WAL) |
-| Client | `client/` | React 19, Vite, TypeScript, Tailwind v4, norigin-spatial-navigation |
-| Modules | `modules/` (reserved) | sidecar extensibility (scrapers / trackers) |
+| Component | Path                  | Stack                                                               |
+| --------- | --------------------- | ------------------------------------------------------------------- |
+| Backend   | `backend/`            | Rust, Axum, Tokio, Tower-HTTP, SQLite (`rusqlite`, WAL)             |
+| Client    | `client/`             | React 19, Vite, TypeScript, Tailwind v4, norigin-spatial-navigation |
+| Modules   | `modules/` (reserved) | sidecar extensibility (scrapers / trackers)                         |
 
 ---
 
 ## Implemented features
 
 **Storage & indexing**
+
 - Embedded SQLite (WAL) with `libraries`, `series`, `media_items`, `playback_state`, `favorites`, `provider_settings`, `anime_cache`.
 - Non-blocking directory scanner over `$SWORM_MEDIA_ROOT/{Movies,Series,Anime}`, with a periodic re-scan acting as the filesystem watcher. Extracts title / year / resolution / episode numbering from filenames; optional `ffprobe` enrichment.
 
 **Core API** (`/api/v1/*`)
+
 - `GET /library` — paginated feeds with sorting/filtering (kind, series, progress, favorites, search).
 - `GET /media/:id`, `GET /series/:id` — details + seasons/episodes + resume position.
 - `POST /playback/progress`, `POST /media/:id/favorite`, `POST /scan`.
 - `GET /media/*path` — hardened byte-range streaming (no buffering, CPU ≈ 0).
 
 **Big Picture UI**
+
 - Hero/spotlight with dimmed gradient backdrop, metadata badges, and horizontal shelves ("Continue Watching", "Movies", "Series").
 - Spatial navigation (`norigin-spatial-navigation`) with memoized shelves/cards so a hero change never reconciles the catalog grid.
 
 **Decoupled player**
+
 - `MediaSurface` exposes `play` / `pause` / `seek` / `setSource` via an imperative handle; the OSD is fully separate. Primary engine is HTML5 `<video>`; on Tizen it swaps to native `<object type="application/avplayer">`.
 
 **Provider engine** (`backend/src/providers/`)
+
 - `Provider` + `DebridProvider` traits, a Stremio addon-protocol consumer (AIOStreams-compatible), a TorBox debrid client, and a `Resolver` that routes torrents → debrid → direct HTTPS URL.
 - Anime metadata resolver (Jikan) with absolute↔season episode normalization and SQLite caching.
 
 **Tizen / Smart Hub**
+
 - `POST`-free deep linking: AppControl `PAYLOAD` ingestion mounts the player directly.
 - `GET /api/v1/tizen/preview.json` (Samsung Smart Hub preview schema) + `GET /api/v1/media/:id/poster`.
 - Native `webapis.avplay` lifecycle + `webapis.js` injection for TV builds.
 
 **Deployment**
+
 - Multi-stage Dockerfile + `docker-compose.yaml` (single container, port 8080).
 
 ---
@@ -85,19 +92,19 @@ Open `http://localhost:5173`. Navigation is D-pad based: arrow keys move focus, 
 
 ### Environment variables
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `SWORM_BIND` | `0.0.0.0:8080` | Listen address |
-| `SWORM_MEDIA_ROOT` | `/media` | Library root (`Movies` / `Series` / `Anime` subfolders) |
-| `SWORM_DB_PATH` | `sworm.db` | SQLite database path |
-| `SWORM_CLIENT_DIST` | `/app/public` | Compiled Vite assets |
-| `SWORM_PUBLIC_URL` | `http://localhost:8080` | Public base URL for generated absolute links (Smart Hub) |
-| `SWORM_RESCAN_INTERVAL` | `60` | Watcher re-scan interval (seconds) |
-| `SWORM_FFPROBE` | *(off)* | `1` (use `ffprobe`), a path, or `0` to disable metadata probing |
-| `RUST_LOG` | `info` | Log filter |
-| `STREMIO_ADDONS` | — | Comma-separated Stremio addon base URLs |
-| `TORBOX_API_KEY` | — | TorBox API key (also storable in `provider_settings`) |
-| `SWORM_SERVER_IP` | `127.0.0.1` | (Tizen build) replaces `YOUR_SERVER_IP` in `config.xml` |
+| Variable                | Default                 | Purpose                                                         |
+| ----------------------- | ----------------------- | --------------------------------------------------------------- |
+| `SWORM_BIND`            | `0.0.0.0:8080`          | Listen address                                                  |
+| `SWORM_MEDIA_ROOT`      | `/media`                | Library root (`Movies` / `Series` / `Anime` subfolders)         |
+| `SWORM_DB_PATH`         | `sworm.db`              | SQLite database path                                            |
+| `SWORM_CLIENT_DIST`     | `/app/public`           | Compiled Vite assets                                            |
+| `SWORM_PUBLIC_URL`      | `http://localhost:8080` | Public base URL for generated absolute links (Smart Hub)        |
+| `SWORM_RESCAN_INTERVAL` | `60`                    | Watcher re-scan interval (seconds)                              |
+| `SWORM_FFPROBE`         | _(off)_                 | `1` (use `ffprobe`), a path, or `0` to disable metadata probing |
+| `RUST_LOG`              | `info`                  | Log filter                                                      |
+| `STREMIO_ADDONS`        | —                       | Comma-separated Stremio addon base URLs                         |
+| `TORBOX_API_KEY`        | —                       | TorBox API key (also storable in `provider_settings`)           |
+| `SWORM_SERVER_IP`       | `127.0.0.1`             | (Tizen build) replaces `YOUR_SERVER_IP` in `config.xml`         |
 
 ---
 
@@ -128,7 +135,7 @@ SWORM_CLIENT_DIST=client/dist SWORM_MEDIA_ROOT=/path/to/media pnpm dev:server
 pnpm build:tizen      # tsc + `vite build --mode tizen` (injects $WEBAPIS/webapis/webapis.js)
                       # then copies config.xml / project metadata into client/dist
 
-pnpm package:wgt      # build + sync + `tizen package -t wgt -s SwormProfile -- ./dist`
+pnpm package:wgt      # build + sync + `tizen package -t wgt -s sworm -- ./dist`
                       # override profile:  TIZEN_PROFILE=MyProfile pnpm package:wgt
 
 pnpm package:zip      # unsigned .wgt archive (no Tizen CLI required)

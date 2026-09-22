@@ -2,6 +2,10 @@
   "projectDir": "c:\\Users\\Lucas\\Documents\\Dev\\Sworm\\client\\tizen",
   "timestamp": "2026-09-22T04:32:59.838Z",
   "hashAlgorithm": "xxh3-128",
-  "input": {},
+  "input": {
+    "config.xml": {
+      "hash": "d45e0e20bb38050041ac644f244585ba"
+    }
+  },
   "output": {}
 }

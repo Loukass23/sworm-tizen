@@ -14,7 +14,7 @@ const flags = new Set(process.argv.slice(2))
 const skipBuild = flags.has("--skip-build")
 const useBuildWeb = flags.has("--build-web")
 const zipMode = flags.has("--zip")
-const profile = process.env.TIZEN_PROFILE ?? "SwormProfile"
+const profile = process.env.TIZEN_PROFILE ?? "sworm"
 
 /** Dev-only metadata that must not ship inside the widget. */
 const WGT_EXCLUDE = [".tproject", "tizen_web_project.yaml", ".buildResult"]
@@ -133,8 +133,8 @@ try {
     } else {
       console.error(
         `\n[package:wgt] tizen package failed. If this is a signing error, create a profile:\n` +
-          `  tizen security-profiles add -n ${profile} -a <author.p12> -p <password>\n` +
-          `  tizen cli-config "default.profiles.path=<path>/profiles.xml"`,
+        `  tizen security-profiles add -n ${profile} -a <author.p12> -p <password>\n` +
+        `  tizen cli-config "default.profiles.path=<path>/profiles.xml"`,
       )
       process.exitCode = 1
     }

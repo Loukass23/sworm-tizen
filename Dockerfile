@@ -8,7 +8,7 @@ RUN corepack enable
 WORKDIR /app
 
 # Manifests first so the dependency layer is cached independently of source.
-COPY pnpm-workspace.yaml package.json ./
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY client/package.json ./client/package.json
 RUN pnpm install --no-frozen-lockfile
 
@@ -17,6 +17,9 @@ RUN pnpm --filter sworm-client build
 
 # ---------------------------------------------------------------------------
 # Stage 2 — Build the Rust backend (release binary)
+#
+# Debian-based (`slim-bookworm`) so the `build-essential` C compiler is
+# available for rusqlite's bundled SQLite. No system SQLite is required.
 # ---------------------------------------------------------------------------
 FROM rust:1-slim-bookworm AS backend-builder
 WORKDIR /app
@@ -25,7 +28,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY backend ./backend
 RUN cargo build --release
 
@@ -34,18 +37,22 @@ RUN cargo build --release
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS runtime
 
+# ca-certificates is required for TorBox / Stremio / Jikan HTTPS. ffmpeg ships
+# ffprobe for optional metadata enrichment (SWORM_FFPROBE=1) — drop it to slim
+# the image if probing is never used.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY --from=backend-builder /app/target/release/sworm-backend /usr/local/bin/sworm-backend
-COPY --from=client-builder /app/client/dist /app/client/dist
+COPY --from=client-builder /app/client/dist /app/public
 
-ENV SWORM_MEDIA_ROOT=/data/media \
-    SWORM_CLIENT_DIST=/app/client/dist \
-    SWORM_BIND=0.0.0.0:8080 \
+ENV SWORM_BIND=0.0.0.0:8080 \
+    SWORM_MEDIA_ROOT=/media \
+    SWORM_DB_PATH=/data/sworm.db \
+    SWORM_CLIENT_DIST=/app/public \
     RUST_LOG=info
 
 EXPOSE 8080
@@ -53,4 +60,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 
-CMD ["sworm-backend"]
+ENTRYPOINT ["sworm-backend"]

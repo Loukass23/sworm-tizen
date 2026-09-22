@@ -113,11 +113,13 @@ pub async fn list(
         let sql = format!(
             "SELECT m.id, m.kind, m.title, m.year, m.resolution, m.duration_ms, m.added_at, \
              CASE WHEN fav.media_id IS NULL THEN 0 ELSE 1 END, \
-             ps.position_ms, ps.duration_ms, ps.completed \
+             ps.position_ms, ps.duration_ms, ps.completed, \
+             s2.title, m.season_number, m.episode_number \
              FROM media_items m \
              JOIN libraries l ON l.id = m.library_id \
              LEFT JOIN favorites fav ON fav.media_id = m.id \
              LEFT JOIN playback_state ps ON ps.media_id = m.id \
+             LEFT JOIN series s2 ON s2.id = m.series_id \
              {where_sql} \
              ORDER BY {sort_col} {order} LIMIT ? OFFSET ?"
         );
@@ -135,6 +137,9 @@ pub async fn list(
             let position_ms = r.get::<_, Option<i64>>(8)?;
             let progress_duration = r.get::<_, Option<i64>>(9)?;
             let completed = r.get::<_, Option<i64>>(10)?.unwrap_or(0) != 0;
+            let series_title = r.get::<_, Option<String>>(11)?;
+            let season_number = r.get::<_, Option<i64>>(12)?;
+            let episode_number = r.get::<_, Option<i64>>(13)?;
 
             let progress = position_ms.map(|p| Progress {
                 position_ms: p,
@@ -150,6 +155,9 @@ pub async fn list(
                 resolution,
                 duration_ms,
                 poster_url: None,
+                series_title,
+                season_number,
+                episode_number,
                 added_at,
                 favorite,
                 progress,

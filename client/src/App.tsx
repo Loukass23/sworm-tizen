@@ -1,52 +1,85 @@
-import { Focusable, useSpatialNavigation } from "@/lib/spatial-navigation"
+import { useCallback, useEffect, useState } from "react"
+import { HomeView } from "@/components/HomeView"
+import { PlayerScreen } from "@/components/player/PlayerScreen"
+import { fetchLibrary, fetchMediaDetail, type MediaDetail, type MediaSummary } from "@/lib/api"
+import { onDeepLink } from "@/services/tizenDeepLink"
 
-const NAV_ITEMS = ["Home", "Movies", "Shows", "Music", "Settings"]
+interface Shelves {
+  continueWatching: MediaSummary[]
+  movies: MediaSummary[]
+  series: MediaSummary[]
+}
 
-const TILES = Array.from({ length: 12 }, (_, index) => `Title ${index + 1}`)
-
-const tileFocusKey = (index: number) => `tile-${index + 1}`
+const EMPTY_SHELVES: Shelves = { continueWatching: [], movies: [], series: [] }
 
 export default function App() {
-  const { focusKey } = useSpatialNavigation()
+  const [shelves, setShelves] = useState<Shelves>(EMPTY_SHELVES)
+  const [hero, setHero] = useState<MediaSummary | null>(null)
+  const [activeMedia, setActiveMedia] = useState<MediaDetail | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const [continueWatching, movies, series] = await Promise.all([
+          fetchLibrary({ progress: "resume", sort: "progress", per_page: 20 }),
+          fetchLibrary({ kind: "movie", sort: "added_at", per_page: 20 }),
+          fetchLibrary({ kind: "series", sort: "added_at", per_page: 20 }),
+        ])
+        if (!cancelled) {
+          setShelves({
+            continueWatching: continueWatching.items,
+            movies: movies.items,
+            series: series.items,
+          })
+        }
+      } catch (error) {
+        console.error("failed to load library", error)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const loadDetail = useCallback(async (id: number) => {
+    try {
+      const detail = await fetchMediaDetail(id)
+      setActiveMedia(detail)
+    } catch (error) {
+      console.error("failed to load media detail", error)
+    }
+  }, [])
+
+  const openPlayer = useCallback(
+    (item: MediaSummary) => {
+      void loadDetail(item.id)
+    },
+    [loadDetail],
+  )
+
+  const closePlayer = useCallback(() => setActiveMedia(null), [])
+
+  // Deep links (Smart Hub preview tiles) mount the player directly.
+  useEffect(() => {
+    return onDeepLink((streamId) => {
+      const id = Number(streamId)
+      if (Number.isFinite(id)) void loadDetail(id)
+    })
+  }, [loadDetail])
+
+  if (activeMedia) {
+    return <PlayerScreen media={activeMedia} onBack={closePlayer} />
+  }
 
   return (
-    <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
-      <header className="flex items-baseline justify-between px-12 py-8">
-        <h1 className="text-2xl font-semibold tracking-tight">Sworm</h1>
-        <span className="text-sm text-neutral-500">direct play · tizen 9.0</span>
-      </header>
-
-      <div className="flex min-h-0 flex-1 gap-12 px-12 pb-12">
-        <nav className="flex w-56 shrink-0 flex-col gap-3">
-          {NAV_ITEMS.map((label, index) => (
-            <Focusable
-              key={label}
-              focusKey={`nav-${label.toLowerCase()}`}
-              autoFocus={index === 0}
-              className="rounded-lg px-5 py-4 text-lg text-neutral-300"
-              onClick={() => focusKey(tileFocusKey(0))}
-            >
-              {label}
-            </Focusable>
-          ))}
-        </nav>
-
-        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <h2 className="mb-6 text-lg font-medium text-neutral-500">Continue watching</h2>
-          <div className="grid grid-cols-4 gap-6">
-            {TILES.map((title, index) => (
-              <Focusable
-                key={title}
-                focusKey={tileFocusKey(index)}
-                className="flex aspect-video items-center justify-center rounded-xl bg-neutral-900 text-base text-neutral-200"
-                onClick={() => undefined}
-              >
-                {title}
-              </Focusable>
-            ))}
-          </div>
-        </main>
-      </div>
-    </div>
+    <HomeView
+      continueWatching={shelves.continueWatching}
+      movies={shelves.movies}
+      series={shelves.series}
+      hero={hero}
+      onHeroChange={setHero}
+      onSelect={openPlayer}
+    />
   )
 }

@@ -14,7 +14,7 @@ const flags = new Set(process.argv.slice(2))
 const skipBuild = flags.has("--skip-build")
 const useBuildWeb = flags.has("--build-web")
 const zipMode = flags.has("--zip")
-const profile = process.env.TIZEN_PROFILE ?? "sworm"
+const profile = process.env.TIZEN_PROFILE ?? "SwormProfile"
 
 /** Dev-only metadata that must not ship inside the widget. */
 const WGT_EXCLUDE = [".tproject", "tizen_web_project.yaml", ".buildResult"]

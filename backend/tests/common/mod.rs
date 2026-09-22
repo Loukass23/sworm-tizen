@@ -28,11 +28,13 @@ pub async fn harness() -> TestHarness {
         client_dist: client.path().to_path_buf(),
         rescan_interval: Duration::from_secs(60),
         ffprobe: None,
+        public_url: None,
     });
 
     let state = AppState {
         db: db.clone(),
         config: config.clone(),
+        http: reqwest::Client::new(),
     };
 
     TestHarness {

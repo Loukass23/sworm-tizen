@@ -4,6 +4,7 @@ pub mod db;
 pub mod error;
 pub mod guess;
 pub mod models;
+pub mod providers;
 pub mod scanner;
 
 use std::sync::Arc;
@@ -20,6 +21,7 @@ pub use error::{AppError, AppResult};
 pub struct AppState {
     pub db: Database,
     pub config: Arc<Config>,
+    pub http: reqwest::Client,
 }
 
 /// Build the full router: API routes + SPA static fallback.

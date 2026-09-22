@@ -66,6 +66,25 @@ CREATE TABLE IF NOT EXISTS favorites (
     media_id    INTEGER PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
     created_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS provider_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS anime_cache (
+    source      TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    synopsis    TEXT,
+    poster_url  TEXT,
+    episodes    INTEGER,
+    status      TEXT,
+    year        INTEGER,
+    cached_at   INTEGER NOT NULL,
+    PRIMARY KEY (source, external_id)
+);
 "#;
 
 /// A single long-lived SQLite connection guarded by a tokio mutex.

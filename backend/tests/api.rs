@@ -3,7 +3,7 @@ mod common;
 use axum::http::StatusCode;
 use common::{get, harness, post_json};
 use serde_json::Value;
-use sworm_backend::scanner;
+use sworm_backend::{providers, scanner};
 
 #[tokio::test]
 async fn scan_indexes_movies_and_series() {
@@ -35,6 +35,7 @@ async fn scan_indexes_movies_and_series() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["total"], 2);
     assert_eq!(v["items"][0]["kind"], "episode");
+    assert_eq!(v["items"][0]["series_title"], "Test Show");
 }
 
 #[tokio::test]
@@ -183,4 +184,26 @@ async fn rescan_removes_deleted_files() {
     let (_, body) = get(&h.router, "/api/v1/library?kind=movie").await;
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["total"], 0);
+}
+
+#[tokio::test]
+async fn stream_resolve_requires_configured_addons() {
+    let h = harness().await;
+
+    // Explicitly store an empty addon list so the DB value (empty) wins over
+    // any `STREMIO_ADDONS` environment variable and the test stays deterministic.
+    providers::set_setting(&h.db, "stremio_addons", "")
+        .await
+        .unwrap();
+
+    let (status, body) = post_json(
+        &h.router,
+        "/api/v1/streams/resolve",
+        r#"{"target_id":"tt1234567","media_type":"movie"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["error"].as_str().unwrap().contains("no stream addons"));
 }

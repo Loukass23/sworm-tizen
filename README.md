@@ -1,0 +1,179 @@
+# Sworm
+
+A self-hosted media platform built on a **thin client / thick server** model (KROMA-style architecture, Harbor-style UI). A lightweight Rust backend does all the heavy lifting (indexing, direct-play streaming, metadata, debrid providers) while a React client runs fluidly on low-power TV processors with full D-pad (spatial) navigation.
+
+- **Zero transcoding** — media is delivered over HTTP byte-range requests (RFC 9110) and hardware-decoded by the client.
+- **Single-port deployment** — the Rust server serves the API, raw media streams, *and* the React web UI on one port.
+
+---
+
+## Architecture
+
+```
+┌────────────────────────────┐        ┌─────────────────────────────────────┐
+│  Client  (React 19 / Vite) │  HTTP  │  Backend  (Rust / Axum / SQLite)     │
+│  - Big Picture UI          │ ─────▶ │  - Library index + scanner           │
+│  - Spatial navigation      │        │  - Byte-range media streaming        │
+│  - MediaSurface player     │        │  - Provider engine (Stremio/TorBox)  │
+│  - Tizen AVPlay / deep-link│        │  - Anime metadata (Jikan) + cache    │
+└────────────────────────────┘        │  - Smart Hub preview generator       │
+                                      └─────────────────────────────────────┘
+```
+
+| Component | Path | Stack |
+|-----------|------|-------|
+| Backend | `backend/` | Rust, Axum, Tokio, Tower-HTTP, SQLite (`rusqlite`, WAL) |
+| Client | `client/` | React 19, Vite, TypeScript, Tailwind v4, norigin-spatial-navigation |
+| Modules | `modules/` (reserved) | sidecar extensibility (scrapers / trackers) |
+
+---
+
+## Implemented features
+
+**Storage & indexing**
+- Embedded SQLite (WAL) with `libraries`, `series`, `media_items`, `playback_state`, `favorites`, `provider_settings`, `anime_cache`.
+- Non-blocking directory scanner over `$SWORM_MEDIA_ROOT/{Movies,Series,Anime}`, with a periodic re-scan acting as the filesystem watcher. Extracts title / year / resolution / episode numbering from filenames; optional `ffprobe` enrichment.
+
+**Core API** (`/api/v1/*`)
+- `GET /library` — paginated feeds with sorting/filtering (kind, series, progress, favorites, search).
+- `GET /media/:id`, `GET /series/:id` — details + seasons/episodes + resume position.
+- `POST /playback/progress`, `POST /media/:id/favorite`, `POST /scan`.
+- `GET /media/*path` — hardened byte-range streaming (no buffering, CPU ≈ 0).
+
+**Big Picture UI**
+- Hero/spotlight with dimmed gradient backdrop, metadata badges, and horizontal shelves ("Continue Watching", "Movies", "Series").
+- Spatial navigation (`norigin-spatial-navigation`) with memoized shelves/cards so a hero change never reconciles the catalog grid.
+
+**Decoupled player**
+- `MediaSurface` exposes `play` / `pause` / `seek` / `setSource` via an imperative handle; the OSD is fully separate. Primary engine is HTML5 `<video>`; on Tizen it swaps to native `<object type="application/avplayer">`.
+
+**Provider engine** (`backend/src/providers/`)
+- `Provider` + `DebridProvider` traits, a Stremio addon-protocol consumer (AIOStreams-compatible), a TorBox debrid client, and a `Resolver` that routes torrents → debrid → direct HTTPS URL.
+- Anime metadata resolver (Jikan) with absolute↔season episode normalization and SQLite caching.
+
+**Tizen / Smart Hub**
+- `POST`-free deep linking: AppControl `PAYLOAD` ingestion mounts the player directly.
+- `GET /api/v1/tizen/preview.json` (Samsung Smart Hub preview schema) + `GET /api/v1/media/:id/poster`.
+- Native `webapis.avplay` lifecycle + `webapis.js` injection for TV builds.
+
+**Deployment**
+- Multi-stage Dockerfile + `docker-compose.yaml` (single container, port 8080).
+
+---
+
+## Prerequisites
+
+- **Node.js ≥ 22** and **pnpm** (`corepack enable` recommended; pinned to `pnpm@10.22.0`).
+- **Rust** (stable; `cargo` + a C compiler for bundled SQLite).
+- **Tizen Studio** (with `tizen` CLI + a signing profile) — only for TV packaging.
+
+---
+
+## Local development
+
+```bash
+# Terminal 1 — backend (serves API + streams + SPA on :8080)
+pnpm dev:server
+# with a media tree:
+SWORM_MEDIA_ROOT=/path/to/media pnpm dev:server
+
+# Terminal 2 — client dev server (Vite on :5173, proxies /api and /media)
+pnpm dev:client
+```
+
+Open `http://localhost:5173`. Navigation is D-pad based: arrow keys move focus, `Enter` selects, `Esc`/`Backspace`/`GoBack` goes back — so it's fully operable with a keyboard in a desktop browser.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SWORM_BIND` | `0.0.0.0:8080` | Listen address |
+| `SWORM_MEDIA_ROOT` | `/media` | Library root (`Movies` / `Series` / `Anime` subfolders) |
+| `SWORM_DB_PATH` | `sworm.db` | SQLite database path |
+| `SWORM_CLIENT_DIST` | `/app/public` | Compiled Vite assets |
+| `SWORM_PUBLIC_URL` | `http://localhost:8080` | Public base URL for generated absolute links (Smart Hub) |
+| `SWORM_RESCAN_INTERVAL` | `60` | Watcher re-scan interval (seconds) |
+| `SWORM_FFPROBE` | *(off)* | `1` (use `ffprobe`), a path, or `0` to disable metadata probing |
+| `RUST_LOG` | `info` | Log filter |
+| `STREMIO_ADDONS` | — | Comma-separated Stremio addon base URLs |
+| `TORBOX_API_KEY` | — | TorBox API key (also storable in `provider_settings`) |
+| `SWORM_SERVER_IP` | `127.0.0.1` | (Tizen build) replaces `YOUR_SERVER_IP` in `config.xml` |
+
+---
+
+## Building
+
+```bash
+pnpm build:server     # cargo build --release -> target/release/sworm-backend
+pnpm build:client     # tsc + vite build -> client/dist
+pnpm lint:client      # eslint
+```
+
+The Rust backend serves `client/dist` over the same port, so a static build is a full deployment:
+
+```bash
+pnpm build:client
+SWORM_CLIENT_DIST=client/dist SWORM_MEDIA_ROOT=/path/to/media pnpm dev:server
+```
+
+---
+
+## Tizen packaging & debug
+
+### Packaging
+
+> Requires Tizen Studio and the `tizen` CLI on `PATH`, plus a signing profile.
+
+```bash
+pnpm build:tizen      # tsc + `vite build --mode tizen` (injects $WEBAPIS/webapis/webapis.js)
+                      # then copies config.xml / project metadata into client/dist
+
+pnpm package:wgt      # build + sync + `tizen package -t wgt -s SwormProfile -- ./dist`
+                      # override profile:  TIZEN_PROFILE=MyProfile pnpm package:wgt
+
+pnpm package:zip      # unsigned .wgt archive (no Tizen CLI required)
+```
+
+`config.xml` already carries the deep-link privilege (`application.launch`), AVPlay privilege, and the Smart Hub `use.preview` metadata pointing at `http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json`.
+
+### Debug helper
+
+The `YOUR_SERVER_IP` placeholder in `config.xml` is replaced at build time from `SWORM_SERVER_IP`, so you can point a packaged app (and its Smart Hub preview) at your dev backend:
+
+```bash
+SWORM_SERVER_IP=192.168.1.50 pnpm package:wgt
+```
+
+For rapid iteration without packaging:
+
+1. `pnpm dev:client` (Vite serves on your LAN at `http://<your-lan-ip>:5173`, with `/api` + `/media` proxied to `:8080`).
+2. Open that URL in the **Tizen Web Simulator** (or a TV browser).
+3. Use the simulator's **Web Inspector** (devtools) to debug JS, and drive the UI with arrow keys / `Enter` / `Esc`.
+
+The app is fully keyboard-navigable in a desktop browser, so most TV bugs can be reproduced and fixed without a device.
+
+---
+
+## Docker
+
+```bash
+docker compose up --build
+```
+
+- **Stage 1** builds the Vite client (`node:22-alpine`).
+- **Stage 2** builds the Rust release binary (`rust:1-slim-bookworm` + `build-essential` for bundled SQLite).
+- **Stage 3** is a minimal `debian:bookworm-slim` runtime with `ca-certificates`, `curl`, and `ffmpeg` (optional `SWORM_FFPROBE=1`).
+
+Single container, single port (`8080`). Volumes: `/srv/sworm/media` (read-only) and `/srv/sworm/data` (SQLite). Before starting, set `SWORM_PUBLIC_URL` in `docker-compose.yaml` to your LAN IP (replace `<YOUR_LAN_IP>`).
+
+---
+
+## Testing
+
+```bash
+cargo test                     # backend: routes, streaming, scanner, providers, Tizen preview
+pnpm --filter sworm-client typecheck
+pnpm --filter sworm-client lint
+```
+
+Backend integration tests cover every route, byte-range streaming + path-traversal protection, the scan/reconcile watcher, the Stremio→TorBox pipeline (mocked), and the Smart Hub preview schema.

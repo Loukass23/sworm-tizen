@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:tizen": "pnpm build && node scripts/tizen-sync.mjs",
+    "build:tizen": "tsc -b && vite build --mode tizen && node scripts/tizen-sync.mjs",
     "package:wgt": "node scripts/package-wgt.mjs",
     "package:zip": "node scripts/package-wgt.mjs --zip",
     "lint": "eslint .",
@@ -14,6 +14,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@noriginmedia/norigin-spatial-navigation": "^3.3.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

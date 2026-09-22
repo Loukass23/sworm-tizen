@@ -12,12 +12,14 @@ pub struct Config {
     /// Path to the SQLite database file.
     pub db_path: PathBuf,
     /// Path to the compiled Vite client (`index.html` + assets).
-    pub client_dist: PathBuf,
-    /// Interval between full re-scans (the watcher fallback).
+    pub client_dist: PathBuf,    /// Interval between full re-scans (the watcher fallback).
     pub rescan_interval: Duration,
     /// Optional path/name of `ffprobe`, used to enrich duration/resolution.
     /// `None` disables probing (default; keeps startup latency near zero).
     pub ffprobe: Option<String>,
+    /// Optional public base URL used when generating absolute URLs (Smart Hub
+    /// preview `image_url`, etc.). Falls back to `http://localhost:8080`.
+    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -26,7 +28,7 @@ impl Config {
             bind: std::env::var("SWORM_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_owned()),
             media_root: env_path("SWORM_MEDIA_ROOT", "/data/media"),
             db_path: env_path("SWORM_DB_PATH", "sworm.db"),
-            client_dist: env_path("SWORM_CLIENT_DIST", "/app/client/dist"),
+            client_dist: env_path("SWORM_CLIENT_DIST", "/app/public"),
             rescan_interval: Duration::from_secs(
                 std::env::var("SWORM_RESCAN_INTERVAL")
                     .ok()
@@ -43,6 +45,9 @@ impl Config {
                     Some(v.to_owned())
                 }
             }),
+            public_url: std::env::var("SWORM_PUBLIC_URL")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
         }
     }
 }

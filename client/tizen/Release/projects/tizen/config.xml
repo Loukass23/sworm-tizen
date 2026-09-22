@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://sworm.local/Sworm" version="0.1.0" viewmodes="maximized">
+    <access origin="*" subdomains="true"/>
+
+    <tizen:application id="SwormApp.Sworm" package="SwormApp" required_version="9.0"/>
+
+    <name>Sworm</name>
+    <description>Sworm thin client for Samsung Smart TV.</description>
+    <icon src="icon.png"/>
+    <content src="index.html"/>
+    <author href="http://sworm.local" email="admin@sworm.local">Sworm</author>
+
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <feature name="http://tizen.org/feature/network.internet"/>
+
+    <tizen:profile name="tv-samsung"/>
+
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:privilege name="http://tizen.org/privilege/fullscreen"/>
+    <tizen:privilege name="http://tizen.org/privilege/volume.set"/>
+    <tizen:privilege name="http://tizen.org/privilege/display"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/productinfo"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/avplay"/>
+
+    <tizen:content-security-policy>default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; media-src * data: blob:; connect-src *; img-src * data: blob:;</tizen:content-security-policy>
+    <tizen:allow-navigation>*</tizen:allow-navigation>
+    <tizen:allow-mixed-content>true</tizen:allow-mixed-content>
+
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

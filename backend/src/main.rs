@@ -18,6 +18,7 @@ async fn main() {
     let state = AppState {
         db: db.clone(),
         config: Arc::new(config.clone()),
+        http: reqwest::Client::new(),
     };
 
     // Initial scan in the background so the server binds immediately.

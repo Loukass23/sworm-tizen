@@ -138,8 +138,50 @@ pub fn parse_size_bytes(text: &str) -> Option<u64> {
     best
 }
 
-/// Score a candidate release for this TV, or `None` when it must be rejected.
+/// Detect the video codec named in free-text release metadata, if any.
 ///
+/// Order matters: `hevc`/`h265` are checked before the generic `h.264`/`avc`
+/// family so a `H.265` tag is never mistaken for H.264.
+pub fn parse_codec(text: &str) -> Option<&'static str> {
+    const CODECS: &[(&str, &str)] = &[
+        ("av1", "AV1"),
+        ("hevc", "HEVC"),
+        ("h.265", "HEVC"),
+        ("h265", "HEVC"),
+        ("x265", "HEVC"),
+        ("h.264", "H.264"),
+        ("h264", "H.264"),
+        ("x264", "H.264"),
+        ("avc", "H.264"),
+        ("vp9", "VP9"),
+        ("mpeg2", "MPEG-2"),
+    ];
+
+    let lower = text.to_lowercase();
+    CODECS
+        .iter()
+        .find(|(token, _)| lower.contains(token))
+        .map(|(_, name)| *name)
+}
+
+/// Detect a resolution token in free-text release metadata, normalized to the
+/// panel's conventional labels (`2160p`, `1080p`, `720p`, `480p`).
+pub fn parse_resolution(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    if lower.contains("2160p") || lower.contains("4k") || lower.contains("uhd") {
+        Some("2160p")
+    } else if lower.contains("1080p") {
+        Some("1080p")
+    } else if lower.contains("720p") {
+        Some("720p")
+    } else if lower.contains("480p") {
+        Some("480p")
+    } else {
+        None
+    }
+}
+
+/// Score a candidate release for this TV, or `None` when it must be rejected.
 /// Order of operations: hard rejects (unsupported codecs, oversized) first,
 /// then a score dominated by resolution with small bonuses for natively
 /// supported codecs.

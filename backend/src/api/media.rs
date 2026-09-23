@@ -5,7 +5,8 @@ use axum::Json;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult};
-use crate::models::{EpisodeRef, MediaDetail, MediaKind, Progress, Season, SeriesDetail};
+use crate::models::{EpisodeRef, MediaDetail, MediaKind, Progress, Season, SeriesDetail, StreamMeta};
+use crate::providers::ResolvedStream;
 use crate::AppState;
 
 pub async fn detail(
@@ -95,10 +96,10 @@ pub async fn detail(
     // disk (a scanner placeholder), so resolve a real stream from the
     // configured addons instead of handing the player an empty file.
     let local_url = format!("/media/{}", crate::models::encode_path(&relative_path));
-    let stream_url = if size_bytes > 0 {
-        local_url
+    let (stream_url, stream) = if size_bytes > 0 {
+        (local_url, None)
     } else {
-        resolve_remote(
+        match resolve_remote(
             &state,
             kind,
             &title,
@@ -106,9 +107,15 @@ pub async fn detail(
             year,
             season_number,
             episode_number,
-            &local_url,
         )
         .await
+        {
+            Some(resolved) => {
+                let meta = stream_meta(&resolved);
+                (resolved.url, Some(meta))
+            }
+            None => (local_url, None),
+        }
     };
 
     Ok(Json(MediaDetail {
@@ -123,6 +130,7 @@ pub async fn detail(
         size_bytes,
         mime_type,
         stream_url,
+        stream,
         poster_url: Some(crate::models::artwork_or_placeholder(
             media_poster.or(series_poster),
             &base,
@@ -259,8 +267,9 @@ pub async fn series_detail(
     }))
 }
 
-/// Resolve a remote stream URL for a library item that has no local file,
-/// falling back to the local path when resolution is unavailable or fails.
+/// Resolve a remote stream for a library item that has no local file. Returns
+/// `None` when resolution is unavailable or fails, so the caller can fall back
+/// to the local path.
 #[allow(clippy::too_many_arguments)]
 async fn resolve_remote(
     state: &AppState,
@@ -270,8 +279,7 @@ async fn resolve_remote(
     year: Option<i64>,
     season: Option<i64>,
     episode: Option<i64>,
-    fallback: &str,
-) -> String {
+) -> Option<ResolvedStream> {
     // Episodes are resolved against the *series* title; the per-episode title
     // ("Episode 1") would never match a metadata catalog.
     let (media_type, lookup_title) = match kind {
@@ -280,7 +288,7 @@ async fn resolve_remote(
     };
 
     if lookup_title.trim().is_empty() {
-        return fallback.to_owned();
+        return None;
     }
 
     let target = super::streams::StreamTarget {
@@ -292,9 +300,28 @@ async fn resolve_remote(
         imdb_id: None,
     };
 
-    match super::streams::resolve_stream_url(state, &target).await {
-        Some(url) => url,
-        None => fallback.to_owned(),
+    super::streams::resolve_stream_url(state, &target).await
+}
+
+/// Derive the player's info-overlay diagnostics from a resolved stream's
+/// release metadata (Torrentio/TorBox carry codec/size/quality in the name and
+/// description).
+fn stream_meta(stream: &ResolvedStream) -> StreamMeta {
+    let text = format!(
+        "{} {} {}",
+        stream.name.as_deref().unwrap_or(""),
+        stream.description.as_deref().unwrap_or(""),
+        stream.quality.as_deref().unwrap_or(""),
+    );
+
+    StreamMeta {
+        quality: stream.quality.clone(),
+        resolution: crate::providers::parse_resolution(&text).map(str::to_owned),
+        codec: crate::providers::parse_codec(&text).map(str::to_owned),
+        size_bytes: crate::providers::parse_size_bytes(&text),
+        via: Some(stream.via.clone()),
+        name: stream.name.clone(),
+        description: stream.description.clone(),
     }
 }
 

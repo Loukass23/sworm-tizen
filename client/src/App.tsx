@@ -83,7 +83,11 @@ export default function App() {
   }, [loadDetail])
 
   if (activeMedia) {
-    return <PlayerScreen media={activeMedia} onBack={closePlayer} />
+    // Keyed by media id so selecting a different title (including a Smart Hub
+    // deep-link re-launch while the player is already mounted) fully remounts
+    // the player: React state/refs are flushed and the native AVPlay surface is
+    // torn down before the new source is opened.
+    return <PlayerScreen key={activeMedia.id} media={activeMedia} onBack={closePlayer} />
   }
 
   return (

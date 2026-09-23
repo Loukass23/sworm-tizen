@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { setFocus, useBackKey, useFocusable } from "@/lib/navigation"
+import { setFocus, useBackKey, useFocusable, useInfoKey } from "@/lib/navigation"
 import { savePlaybackProgress, type MediaDetail } from "@/lib/api"
 import { formatDuration } from "@/lib/theme"
-import { MediaSurface, type MediaSurfaceHandle } from "./MediaSurface"
+import { MediaSurface, type AudioTrack, type MediaSurfaceHandle } from "./MediaSurface"
+import { AudioTracksPanel } from "./AudioTracksPanel"
+import { PlayerInfoOverlay } from "./PlayerInfoOverlay"
 
 interface PlayerScreenProps {
   media: MediaDetail
@@ -25,6 +27,10 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const [buffering, setBuffering] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false)
+  const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([])
+  const [activeAudioIndex, setActiveAudioIndex] = useState<number | null>(null)
+  const [infoOpen, setInfoOpen] = useState(false)
 
   // Playback bookkeeping kept in refs so teardown always has the latest values.
   const lastPositionRef = useRef(media.resume?.position_ms ?? 0)
@@ -34,12 +40,63 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
 
   const startPosition = media.resume?.position_ms ? media.resume.position_ms / 1000 : 0
 
-  useBackKey(onBack)
-
   const showOsd = useCallback(() => {
     setOsdVisible(true)
     setActivity((value) => value + 1)
   }, [])
+
+  const openAudioPanel = useCallback(() => {
+    const tracks = surfaceRef.current?.getAudioTracks() ?? []
+    setAudioTracks(tracks)
+    setActiveAudioIndex((current) =>
+      current != null && tracks.some((track) => track.index === current)
+        ? current
+        : (tracks[0]?.index ?? null),
+    )
+    setAudioPanelOpen(true)
+    showOsd()
+  }, [showOsd])
+
+  const closeAudioPanel = useCallback(() => {
+    setAudioPanelOpen(false)
+    void setFocus("player-audio")
+  }, [])
+
+  const selectAudioTrack = useCallback((index: number) => {
+    surfaceRef.current?.setAudioTrack(index)
+    setActiveAudioIndex(index)
+    setAudioPanelOpen(false)
+    void setFocus("player-audio")
+  }, [])
+
+  const openInfo = useCallback(() => {
+    setInfoOpen(true)
+    showOsd()
+  }, [showOsd])
+
+  const closeInfo = useCallback(() => {
+    setInfoOpen(false)
+    void setFocus("player-info-button")
+  }, [])
+
+  // Back closes an open overlay before leaving playback.
+  useBackKey(() => {
+    if (audioPanelOpen) {
+      closeAudioPanel()
+      return
+    }
+    if (infoOpen) {
+      closeInfo()
+      return
+    }
+    onBack()
+  })
+
+  // Hardware INFO key toggles the stream-diagnostics overlay.
+  useInfoKey(() => {
+    setInfoOpen((open) => !open)
+    showOsd()
+  })
 
   const persist = useCallback(
     (completed: boolean) => {
@@ -162,9 +219,22 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           onTogglePlay={togglePlay}
           onSeekBy={seekBy}
           onShowOsd={showOsd}
+          onOpenAudio={openAudioPanel}
+          onOpenInfo={openInfo}
           onBack={onBack}
         />
       )}
+
+      {audioPanelOpen && (
+        <AudioTracksPanel
+          tracks={audioTracks}
+          activeIndex={activeAudioIndex}
+          onSelect={selectAudioTrack}
+          onClose={closeAudioPanel}
+        />
+      )}
+
+      {infoOpen && <PlayerInfoOverlay media={media} onClose={closeInfo} />}
     </div>
   )
 }
@@ -178,6 +248,8 @@ interface PlayerOsdProps {
   onTogglePlay: () => void
   onSeekBy: (delta: number) => void
   onShowOsd: () => void
+  onOpenAudio: () => void
+  onOpenInfo: () => void
   onBack: () => void
 }
 
@@ -195,6 +267,8 @@ function PlayerOsd({
   onTogglePlay,
   onSeekBy,
   onShowOsd,
+  onOpenAudio,
+  onOpenInfo,
   onBack,
 }: PlayerOsdProps) {
   const seekControls = {
@@ -227,6 +301,18 @@ function PlayerOsd({
   const { ref: backRef, focused: backFocused } = useFocusable({
     focusKey: "player-back",
     onEnterPress: () => onBack(),
+    onFocus: onShowOsd,
+  })
+
+  const { ref: infoRef, focused: infoFocused } = useFocusable({
+    focusKey: "player-info-button",
+    onEnterPress: () => onOpenInfo(),
+    onFocus: onShowOsd,
+  })
+
+  const { ref: audioRef, focused: audioFocused } = useFocusable({
+    focusKey: "player-audio",
+    onEnterPress: () => onOpenAudio(),
     onFocus: onShowOsd,
   })
 
@@ -285,6 +371,26 @@ function PlayerOsd({
           onClick={onTogglePlay}
         >
           {playing ? "Pause" : "Play"}
+        </button>
+
+        <button
+          ref={infoRef}
+          type="button"
+          data-focused={infoFocused}
+          className="player__btn tv-focusable"
+          onClick={onOpenInfo}
+        >
+          Info
+        </button>
+
+        <button
+          ref={audioRef}
+          type="button"
+          data-focused={audioFocused}
+          className="player__btn tv-focusable"
+          onClick={onOpenAudio}
+        >
+          Audio
         </button>
       </div>
     </div>

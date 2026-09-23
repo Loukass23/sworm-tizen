@@ -78,6 +78,23 @@ pub struct MediaSummary {
     pub progress: Option<Progress>,
 }
 
+/// Diagnostics for the stream the player was handed.
+///
+/// For a locally-scanned file the equivalent data lives in the top-level
+/// `MediaDetail` fields; for a remotely resolved (debrid) stream this carries
+/// the parsed release metadata so the OSD can show codec/quality/size/source.
+#[derive(Debug, Clone, Serialize)]
+pub struct StreamMeta {
+    pub quality: Option<String>,
+    pub resolution: Option<String>,
+    pub codec: Option<String>,
+    pub size_bytes: Option<u64>,
+    /// Provider that produced the URL (`stremio` for direct, `torbox` after debrid).
+    pub via: Option<String>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaDetail {
     pub id: i64,
@@ -91,6 +108,8 @@ pub struct MediaDetail {
     pub size_bytes: i64,
     pub mime_type: String,
     pub stream_url: String,
+    /// Populated only when `stream_url` came from a remote provider.
+    pub stream: Option<StreamMeta>,
     pub poster_url: Option<String>,
     pub backdrop_url: Option<String>,
     pub season_number: Option<i64>,

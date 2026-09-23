@@ -12,6 +12,7 @@ init({
 export {
   setFocus,
   getCurrentFocusKey,
+  updateAllLayouts,
   FocusContext,
   useFocusable,
 } from "@noriginmedia/norigin-spatial-navigation"
@@ -58,5 +59,33 @@ export function useBackKey(handler: () => void): void {
       window.removeEventListener("keydown", onKeyDown)
       window.removeEventListener("tizenhwkey", onHwKey as EventListener)
     }
+  }, [])
+}
+
+const INFO_KEYS = new Set(["Info"])
+// Samsung's remote "INFO" key reports keyCode 457 on Tizen.
+const INFO_KEY_CODES = new Set([457])
+
+/**
+ * Registers a global handler for the hardware "INFO" key. Tizen remotes fire a
+ * `keydown` with keyCode 457 (and the DOM key value `"Info"` on some models).
+ */
+export function useInfoKey(handler: () => void): void {
+  const handlerRef = useRef(handler)
+
+  useEffect(() => {
+    handlerRef.current = handler
+  }, [handler])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (INFO_KEYS.has(event.key) || INFO_KEY_CODES.has(event.keyCode)) {
+        event.preventDefault()
+        event.stopPropagation()
+        handlerRef.current()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 }

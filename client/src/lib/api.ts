@@ -25,6 +25,16 @@ export interface MediaSummary {
   progress: Progress | null
 }
 
+export interface StreamMeta {
+  quality: string | null
+  resolution: string | null
+  codec: string | null
+  size_bytes: number | null
+  via: string | null
+  name: string | null
+  description: string | null
+}
+
 export interface MediaDetail {
   id: number
   kind: MediaKind
@@ -37,6 +47,7 @@ export interface MediaDetail {
   size_bytes: number
   mime_type: string
   stream_url: string
+  stream?: StreamMeta | null
   poster_url: string | null
   backdrop_url: string | null
   season_number: number | null

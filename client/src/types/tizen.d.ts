@@ -40,6 +40,20 @@ declare global {
     ondrmevent?: (drmType: string, drmData: unknown) => void
   }
 
+  /**
+   * A single track reported by `getTotalTrackInfo()`.
+   *
+   * `type` is `AUDIO` / `VIDEO` / `TEXT` and `index` is the value to pass to
+   * `setSelectTrack(type, index)`. `extra_info` is a **JSON-formatted string**
+   * (not an object) carrying codec/language details and must be parsed.
+   */
+  interface AvPlayTrackInfo {
+    index: number
+    type: string
+    extra_info?: string
+    language?: string
+  }
+
   interface WebApisAvPlay {
     open: (url: string) => void
     close: () => void
@@ -54,6 +68,10 @@ declare global {
     getCurrentTime: () => number
     getDuration: () => number
     getState: () => string
+    /** Only valid while the player is in READY, PLAYING or PAUSED. */
+    getTotalTrackInfo: () => AvPlayTrackInfo[]
+    /** Select an audio/video/text track by its `index`. */
+    setSelectTrack: (type: string, index: number) => void
     setDisplayRect: (x: number, y: number, width: number, height: number) => void
     setDisplayMethod: (method: string) => void
     setListener: (listener: AvPlayListener) => void

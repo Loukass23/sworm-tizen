@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS stream_cache (
     url         TEXT NOT NULL,
     via         TEXT,
     quality     TEXT,
+    name        TEXT,
+    description TEXT,
     cached_at   INTEGER NOT NULL
 );
 "#;
@@ -164,6 +166,8 @@ impl Database {
             ensure_column(&guard, "media_items", "backdrop_url", "TEXT")?;
             ensure_column(&guard, "series", "poster_url", "TEXT")?;
             ensure_column(&guard, "series", "backdrop_url", "TEXT")?;
+            ensure_column(&guard, "stream_cache", "name", "TEXT")?;
+            ensure_column(&guard, "stream_cache", "description", "TEXT")?;
         }
         Ok(db)
     }

@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use crate::db::now_ms;
 use crate::error::{AppError, AppResult};
 use crate::providers::{
-    self, DebridProvider, Provider, ProviderError, ReqwestTransport, Resolver, StremioAddon,
-    TorBox,
+    self, DebridProvider, Provider, ProviderError, ReqwestTransport, ResolvedStream, Resolver,
+    StremioAddon, TorBox,
 };
 use crate::AppState;
 
@@ -85,12 +85,16 @@ pub struct StreamTarget {
     pub imdb_id: Option<String>,
 }
 
-/// Resolve an external, playable HTTP URL for a media item.
+/// Resolve an external, playable stream for a media item.
 ///
 /// Returns `None` (rather than erroring) whenever resolution is not possible —
 /// no addons configured, no metadata match, or an upstream failure — so the
-/// caller can fall back to the local file.
-pub async fn resolve_stream_url(state: &AppState, target: &StreamTarget) -> Option<String> {
+/// caller can fall back to the local file. The full [`ResolvedStream`] is
+/// returned (not just the URL) so the caller can surface its diagnostics.
+pub async fn resolve_stream_url(
+    state: &AppState,
+    target: &StreamTarget,
+) -> Option<ResolvedStream> {
     let settings = providers::load_settings(&state.db).await;
     if settings.stremio_addons.is_empty() {
         return None;
@@ -124,8 +128,8 @@ pub async fn resolve_stream_url(state: &AppState, target: &StreamTarget) -> Opti
         target.episode,
     );
 
-    if let Some(url) = cached_url(state, &target_id).await {
-        return Some(url);
+    if let Some(cached) = cached_url(state, &target_id).await {
+        return Some(cached);
     }
 
     let debrid: Arc<dyn DebridProvider> = match settings.torbox_api_key.filter(|k| !k.is_empty()) {
@@ -137,7 +141,7 @@ pub async fn resolve_stream_url(state: &AppState, target: &StreamTarget) -> Opti
         providers::resolve_target(&stream_addons, debrid, &target_id, &target.media_type).await?;
 
     store_cache(state, &target_id, &target.media_type, &resolved).await;
-    Some(resolved.url)
+    Some(resolved)
 }
 
 fn build_addons(bases: &[String], transport: Arc<ReqwestTransport>) -> Vec<StremioAddon> {
@@ -147,22 +151,38 @@ fn build_addons(bases: &[String], transport: Arc<ReqwestTransport>) -> Vec<Strem
         .collect()
 }
 
-async fn cached_url(state: &AppState, target_id: &str) -> Option<String> {
+async fn cached_url(state: &AppState, target_id: &str) -> Option<ResolvedStream> {
     let conn = state.db.lock().await;
     let row = conn
         .query_row(
-            "SELECT url, cached_at FROM stream_cache WHERE target_id = ?1",
+            "SELECT url, via, quality, name, description, cached_at FROM stream_cache \
+             WHERE target_id = ?1",
             [target_id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            },
         )
         .optional()
         .ok()
         .flatten()?;
 
-    let (url, cached_at) = row;
+    let (url, via, quality, name, description, cached_at) = row;
     let ttl_ms = STREAM_CACHE_TTL.as_millis() as i64;
     if now_ms() - cached_at < ttl_ms {
-        Some(url)
+        Some(ResolvedStream {
+            url,
+            name,
+            description,
+            quality,
+            via: via.unwrap_or_else(|| "cache".to_owned()),
+        })
     } else {
         None
     }
@@ -176,17 +196,20 @@ async fn store_cache(
 ) {
     let conn = state.db.lock().await;
     let _ = conn.execute(
-        "INSERT INTO stream_cache (target_id, media_type, url, via, quality, cached_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+        "INSERT INTO stream_cache (target_id, media_type, url, via, quality, name, description, cached_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
          ON CONFLICT(target_id) DO UPDATE SET \
             media_type = excluded.media_type, url = excluded.url, via = excluded.via, \
-            quality = excluded.quality, cached_at = excluded.cached_at",
+            quality = excluded.quality, name = excluded.name, \
+            description = excluded.description, cached_at = excluded.cached_at",
         rusqlite::params![
             target_id,
             media_type,
             stream.url,
             stream.via,
             stream.quality,
+            stream.name,
+            stream.description,
             now_ms(),
         ],
     );

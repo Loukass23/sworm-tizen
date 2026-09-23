@@ -20,8 +20,9 @@ pub mod torbox;
 pub use anime::{AnimeMetadata, AnimeResolver, MetadataCache};
 pub use stremio::StremioAddon;
 pub use streams::{
-    best_stream, build_target_id, entry_score, lookup_imdb_id, parse_size_bytes, quality_rank,
-    resolve_query, resolve_target, score_stream, StreamQuery, MAX_STREAM_BYTES, DEFAULT_META_ADDON,
+    best_stream, build_target_id, entry_score, lookup_imdb_id, parse_codec, parse_resolution,
+    parse_size_bytes, quality_rank, resolve_query, resolve_target, score_stream, StreamQuery,
+    MAX_STREAM_BYTES, DEFAULT_META_ADDON,
 };
 pub use torbox::TorBox;
 

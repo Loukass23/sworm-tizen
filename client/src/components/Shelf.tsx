@@ -31,8 +31,6 @@ interface ShelfProps {
  *  * Only the visible window (+ overscan) is mounted. Unmounting the offscreen
  *    slice also releases its `<img>` nodes (VRAM bound); focus keys derive from
  *    the item id, so window shifts never change a card's identity.
- *  * Far-offscreen shelves opt into `content-visibility: auto` (with an
- *    intrinsic size) to skip layout/paint entirely.
  *
  * Focus memory (Phase 4): `focusedIndex` lives in this component, so moving
  * focus vertically between rows preserves each row's horizontal position. The
@@ -55,7 +53,6 @@ export const Shelf = memo(function Shelf({
     return index >= 0 ? index : 0
   })
   const [viewportWidth, setViewportWidth] = useState(0)
-  const [deferred, setDeferred] = useState(false)
   const schedule = useRafCallback()
 
   // Measure the visible row width once mounted and on every resize.
@@ -70,21 +67,6 @@ export const Shelf = memo(function Shelf({
     }
     const observer = new ResizeObserver(update)
     observer.observe(row)
-    return () => observer.disconnect()
-  }, [])
-
-  // Defer far-offscreen shelves. The generous rootMargin keeps the active shelf
-  // and its immediate neighbours laid out, so focus measurement is never lost.
-  useEffect(() => {
-    const shelf = rowRef.current?.closest(".shelf") as HTMLElement | null
-    if (!shelf || typeof IntersectionObserver === "undefined") return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) setDeferred(!entry.isIntersecting)
-      },
-      { rootMargin: "150% 0px 150% 0px" },
-    )
-    observer.observe(shelf)
     return () => observer.disconnect()
   }, [])
 
@@ -123,7 +105,7 @@ export const Shelf = memo(function Shelf({
 
   return (
     <section
-      className={`shelf${deferred ? " is-deferred" : ""}`}
+      className="shelf"
       style={shelfStyle}
       aria-label={title}
     >

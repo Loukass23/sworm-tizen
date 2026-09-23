@@ -3,6 +3,16 @@ import { toAbsoluteUrl } from "@/lib/api"
 
 export type PlayerPlaybackState = "none" | "idle" | "ready" | "playing" | "paused"
 
+/** A selectable audio track exposed to the OSD. */
+export interface AudioTrack {
+  /** Native track index, passed back to `setSelectTrack("AUDIO", index)`. */
+  index: number
+  /** ISO-ish language code (`eng`, `fre`, …) when it could be determined. */
+  language: string | null
+  /** Display label; falls back to `Track <n>` when no language is known. */
+  label: string
+}
+
 export interface MediaSurfaceHandle {
   play: () => Promise<void>
   pause: () => void
@@ -13,6 +23,10 @@ export interface MediaSurfaceHandle {
   getCurrentTime: () => number
   getDuration: () => number
   getState: () => PlayerPlaybackState
+  /** Audio tracks available on the current source (empty outside Tizen). */
+  getAudioTracks: () => AudioTrack[]
+  /** Switch the active audio track by native index. */
+  setAudioTrack: (index: number) => void
 }
 
 export interface MediaSurfaceProps {
@@ -109,6 +123,28 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
       }
 
       try {
+        // Defensive teardown: the AVPlay singleton can still be holding the
+        // previous session (rapid source switch, hot reload, or a remount that
+        // raced the old cleanup). Force it idle before opening the new source
+        // so a stale decoder/URL can never be resumed.
+        try {
+          const state = mapTizenState(player, player.getState())
+          if (state !== "none" && state !== "idle") {
+            try {
+              player.stop()
+            } catch {
+              // ignore
+            }
+            try {
+              player.close()
+            } catch {
+              // ignore
+            }
+          }
+        } catch {
+          // getState() is unavailable before the first open — nothing to reset.
+        }
+
         const url = toAbsoluteUrl(src)
         player.open(url)
 
@@ -120,7 +156,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           Math.round(rect.height) || window.innerHeight,
         )
         if (typeof player.setDisplayMethod === "function") {
-          player.setDisplayMethod("PLAYER_DISPLAY_METHOD_LETTER_BOX")
+          player.setDisplayMethod("PLAYER_DISPLAY_MODE_LETTER_BOX")
         }
 
         // Listeners must be attached before prepare so no lifecycle event is lost.
@@ -313,6 +349,28 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           if (!video) return "none"
           return video.paused ? "paused" : "playing"
         },
+        getAudioTracks: () => {
+          const player = avplay()
+          if (!player) return []
+          try {
+            // `getTotalTrackInfo` is only legal in READY/PLAYING/PAUSED; calling
+            // it from IDLE/NONE throws, so gate on the mapped state first.
+            const state = mapTizenState(player, player.getState())
+            if (state !== "ready" && state !== "playing" && state !== "paused") return []
+            return readAudioTracks(player.getTotalTrackInfo())
+          } catch {
+            return []
+          }
+        },
+        setAudioTrack: (index) => {
+          const player = avplay()
+          if (!player) return
+          try {
+            player.setSelectTrack("AUDIO", index)
+          } catch {
+            // ignore
+          }
+        },
       }),
       [],
     )
@@ -357,4 +415,39 @@ function mapTizenState(player: WebApisAvPlay, state: string): PlayerPlaybackStat
   if (state === player.PLAYER_STATE_READY || state === "PLAYER_STATE_READY") return "ready"
   if (state === player.PLAYER_STATE_IDLE || state === "PLAYER_STATE_IDLE") return "idle"
   return "none"
+}
+
+/**
+ * Map native `getTotalTrackInfo()` entries onto the OSD's audio track model.
+ *
+ * AVPlay reports `extra_info` as a JSON **string** (e.g.
+ * `{"language":"eng"}`), so it must be parsed — reading `extra_info.language`
+ * directly yields `undefined`. When parsing fails or no language is present the
+ * track is labelled by its index so it stays selectable.
+ */
+function readAudioTracks(infos: AvPlayTrackInfo[]): AudioTrack[] {
+  return infos
+    .filter((info) => info.type === "AUDIO")
+    .map((info) => {
+      const language = extractLanguage(info)
+      return {
+        index: info.index,
+        language,
+        label: language ?? `Track ${info.index + 1}`,
+      }
+    })
+}
+
+function extractLanguage(info: AvPlayTrackInfo): string | null {
+  if (typeof info.extra_info === "string" && info.extra_info.trim()) {
+    try {
+      const parsed = JSON.parse(info.extra_info) as { language?: unknown; lang?: unknown }
+      const raw = parsed.language ?? parsed.lang
+      if (typeof raw === "string" && raw.trim()) return raw.trim()
+    } catch {
+      // Not valid JSON — fall through to the plain `language` field.
+    }
+  }
+  if (typeof info.language === "string" && info.language.trim()) return info.language.trim()
+  return null
 }

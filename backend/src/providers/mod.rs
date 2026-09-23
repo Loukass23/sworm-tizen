@@ -115,6 +115,25 @@ pub type ProviderResult<T> = Result<T, ProviderError>;
 pub trait HttpTransport: Send + Sync {
     async fn get_json(&self, url: &str, token: Option<&str>) -> ProviderResult<Value>;
     async fn post_json(&self, url: &str, token: Option<&str>, body: &Value) -> ProviderResult<Value>;
+
+    /// POST a `multipart/form-data` form.
+    ///
+    /// TorBox's `createtorrent` endpoint exposes an optional torrent-file upload
+    /// field, which makes FastAPI parse the request as `multipart/form-data`.
+    /// JSON (or urlencoded) bodies are therefore rejected with a 400, so the
+    /// magnet/seed payload must be dispatched as a multipart form.
+    ///
+    /// Defaulted to an error so transports that never submit a torrent (e.g.
+    /// test doubles for other providers) do not have to implement it.
+    async fn post_form(
+        &self,
+        url: &str,
+        token: Option<&str>,
+        form: &[(&str, String)],
+    ) -> ProviderResult<Value> {
+        let _ = (url, token, form);
+        Err(ProviderError::Config("post_form not implemented".to_owned()))
+    }
 }
 
 /// Production transport backed by `reqwest`.
@@ -136,16 +155,7 @@ impl HttpTransport for ReqwestTransport {
             request = request.bearer_auth(token);
         }
         let response = request.send().await?;
-        if !response.status().is_success() {
-            return Err(ProviderError::Http(format!(
-                "GET {url} -> {}",
-                response.status()
-            )));
-        }
-        response
-            .json::<Value>()
-            .await
-            .map_err(|e| ProviderError::Parse(e.to_string()))
+        parse_json_response(response, "GET", url).await
     }
 
     async fn post_json(&self, url: &str, token: Option<&str>, body: &Value) -> ProviderResult<Value> {
@@ -154,16 +164,72 @@ impl HttpTransport for ReqwestTransport {
             request = request.bearer_auth(token);
         }
         let response = request.send().await?;
-        if !response.status().is_success() {
-            return Err(ProviderError::Http(format!(
-                "POST {url} -> {}",
-                response.status()
-            )));
+        parse_json_response(response, "POST", url).await
+    }
+
+    async fn post_form(
+        &self,
+        url: &str,
+        token: Option<&str>,
+        form: &[(&str, String)],
+    ) -> ProviderResult<Value> {
+        let mut multipart = reqwest::multipart::Form::new();
+        for (key, value) in form {
+            multipart = multipart.text((*key).to_owned(), value.clone());
         }
-        response
+
+        let mut request = self.client.post(url).multipart(multipart);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await?;
+        parse_json_response(response, "POST", url).await
+    }
+}
+
+/// Decode a JSON response, surfacing the upstream error message on non-2xx.
+///
+/// TorBox explains failures (e.g. `TORRENT_ALREADY_EXISTS`) in the JSON body of
+/// a 400/409, so the body is inspected rather than discarded — the debrid
+/// recovery path keys off that message to fall back to a hash lookup.
+async fn parse_json_response(
+    response: reqwest::Response,
+    method: &str,
+    url: &str,
+) -> ProviderResult<Value> {
+    let status = response.status();
+    if status.is_success() {
+        return response
             .json::<Value>()
             .await
-            .map_err(|e| ProviderError::Parse(e.to_string()))
+            .map_err(|e| ProviderError::Parse(e.to_string()));
+    }
+
+    let body = response.text().await.unwrap_or_default();
+    Err(provider_error_from_body(method, url, status, &body))
+}
+
+/// Turn a non-2xx response body into a provider error, preferring the
+/// human-readable `detail`/`error` message TorBox supplies over a bare status.
+fn provider_error_from_body(
+    method: &str,
+    url: &str,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> ProviderError {
+    let detail = serde_json::from_str::<Value>(body).ok().and_then(|json| {
+        json.get("detail")
+            .or_else(|| json.get("error"))
+            .and_then(|value| match value {
+                Value::String(message) => Some(message.clone()),
+                Value::Null => None,
+                other => Some(other.to_string()),
+            })
+    });
+
+    match detail {
+        Some(detail) if !detail.is_empty() => ProviderError::Debrid(detail),
+        _ => ProviderError::Http(format!("{method} {url} -> {status}")),
     }
 }
 
@@ -407,6 +473,35 @@ mod tests {
             magnet_from_hash("ABC123"),
             "magnet:?xt=urn:btih:abc123"
         );
+    }
+
+    #[test]
+    fn provider_error_from_body_surfaces_torbox_message() {
+        let already = r#"{"success":false,"error":"TORRENT_ALREADY_EXISTS","detail":"Torrent already exists in your downloads"}"#;
+        let error = provider_error_from_body(
+            "POST",
+            "https://api.torbox.app/v1/api/torrents/createtorrent",
+            reqwest::StatusCode::BAD_REQUEST,
+            already,
+        );
+        match error {
+            ProviderError::Debrid(detail) => {
+                assert!(
+                    detail.to_lowercase().contains("already"),
+                    "recovery path keys off this message, got {detail}"
+                );
+            }
+            other => panic!("expected Debrid, got {other:?}"),
+        }
+
+        // A non-JSON body still yields a usable status-bearing error.
+        let error = provider_error_from_body(
+            "POST",
+            "https://api.torbox.app/v1/api/torrents/createtorrent",
+            reqwest::StatusCode::BAD_REQUEST,
+            "<html>Bad Request</html>",
+        );
+        assert!(matches!(error, ProviderError::Http(_)), "got {error:?}");
     }
 
     #[test]

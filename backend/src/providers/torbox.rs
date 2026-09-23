@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::{magnet_from_hash, DebridProvider, HttpTransport, ProviderError, ProviderResult, StreamEntry};
 
@@ -72,9 +72,15 @@ impl TorBox {
 
     async fn create_torrent(&self, magnet: &str) -> ProviderResult<i64> {
         let url = format!("{}/torrents/createtorrent", self.base_url);
-        let body = json!({ "magnet": magnet, "seed": "1" });
+        // TorBox requires `multipart/form-data` here (the endpoint also accepts a
+        // torrent-file upload); a JSON body is rejected with a 400. `seed=1` is
+        // TorBox's "auto" seeding mode (2=seed, 3=do not seed).
+        let form = vec![
+            ("magnet", magnet.to_owned()),
+            ("seed", "1".to_owned()),
+        ];
 
-        let json = self.transport.post_json(&url, Some(&self.api_key), &body).await?;
+        let json = self.transport.post_form(&url, Some(&self.api_key), &form).await?;
 
         if json.get("success").and_then(|v| v.as_bool()) != Some(true) {
             let detail = json
@@ -289,7 +295,7 @@ fn parse_file(value: &Value) -> Option<TorrentFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn entry() -> StreamEntry {
@@ -309,6 +315,15 @@ mod tests {
 
     #[async_trait]
     impl HttpTransport for FileSelectionTransport {
+        async fn post_form(
+            &self,
+            url: &str,
+            token: Option<&str>,
+            _form: &[(&str, String)],
+        ) -> ProviderResult<Value> {
+            self.post_json(url, token, &Value::Null).await
+        }
+
         async fn get_json(&self, url: &str, _token: Option<&str>) -> ProviderResult<Value> {
             if url.contains("/torrents/mylist") {
                 Ok(json!({
@@ -382,6 +397,15 @@ mod tests {
 
     #[async_trait]
     impl HttpTransport for PollingTransport {
+        async fn post_form(
+            &self,
+            url: &str,
+            token: Option<&str>,
+            _form: &[(&str, String)],
+        ) -> ProviderResult<Value> {
+            self.post_json(url, token, &Value::Null).await
+        }
+
         async fn get_json(&self, url: &str, _token: Option<&str>) -> ProviderResult<Value> {
             if url.contains("/torrents/mylist") {
                 let read = self.reads.fetch_add(1, Ordering::SeqCst);
@@ -433,6 +457,15 @@ mod tests {
 
     #[async_trait]
     impl HttpTransport for NotReadyTransport {
+        async fn post_form(
+            &self,
+            url: &str,
+            token: Option<&str>,
+            _form: &[(&str, String)],
+        ) -> ProviderResult<Value> {
+            self.post_json(url, token, &Value::Null).await
+        }
+
         async fn get_json(&self, url: &str, _token: Option<&str>) -> ProviderResult<Value> {
             if url.contains("/torrents/mylist") {
                 Ok(json!({
@@ -477,6 +510,15 @@ mod tests {
 
     #[async_trait]
     impl HttpTransport for AlreadyExistsTransport {
+        async fn post_form(
+            &self,
+            url: &str,
+            token: Option<&str>,
+            _form: &[(&str, String)],
+        ) -> ProviderResult<Value> {
+            self.post_json(url, token, &Value::Null).await
+        }
+
         async fn get_json(&self, url: &str, _token: Option<&str>) -> ProviderResult<Value> {
             if url.contains("/torrents/mylist") {
                 if url.contains("id=") {
@@ -528,5 +570,83 @@ mod tests {
         ]);
         assert_eq!(find_torrent_by_hash(Some(&data), "abc"), Some(2));
         assert_eq!(find_torrent_by_hash(Some(&data), "missing"), None);
+    }
+
+    /// Captures the multipart form sent to `createtorrent`, so the test can
+    /// assert the bare info hash was formatted into a magnet URI before dispatch.
+    struct MagnetFormatTransport {
+        captured: std::sync::Mutex<Option<String>>,
+    }
+
+    #[async_trait]
+    impl HttpTransport for MagnetFormatTransport {
+        async fn get_json(&self, url: &str, _token: Option<&str>) -> ProviderResult<Value> {
+            if url.contains("/torrents/mylist") {
+                Ok(json!({
+                    "success": true,
+                    "data": {
+                        "id": 7,
+                        "download_present": true,
+                        "files": [{ "id": 1, "name": "movie.mkv", "size": 100 }]
+                    }
+                }))
+            } else if url.contains("/torrents/requestdl") {
+                Ok(json!({ "success": true, "data": "https://cdn.example/dl?file_id=1" }))
+            } else {
+                Err(ProviderError::NotFound)
+            }
+        }
+
+        async fn post_json(
+            &self,
+            _url: &str,
+            _token: Option<&str>,
+            _body: &Value,
+        ) -> ProviderResult<Value> {
+            unreachable!("create_torrent now dispatches multipart form data")
+        }
+
+        async fn post_form(
+            &self,
+            _url: &str,
+            _token: Option<&str>,
+            form: &[(&str, String)],
+        ) -> ProviderResult<Value> {
+            let magnet = form
+                .iter()
+                .find(|(key, _)| *key == "magnet")
+                .map(|(_, value)| value.clone());
+            *self.captured.lock().unwrap() = magnet;
+            Ok(json!({ "success": true, "data": { "torrent_id": 7 } }))
+        }
+    }
+
+    #[tokio::test]
+    async fn raw_info_hash_is_formatted_into_a_magnet_uri_before_dispatch() {
+        let transport = Arc::new(MagnetFormatTransport {
+            captured: std::sync::Mutex::new(None),
+        });
+        let torbox = TorBox::new("key", transport.clone());
+
+        let entry = StreamEntry {
+            url: None,
+            info_hash: Some("ABC123".to_owned()),
+            magnet: None,
+            name: None,
+            description: None,
+            quality: None,
+        };
+
+        let url = torbox.resolve(&entry).await.unwrap();
+        assert!(url.ends_with("file_id=1"));
+
+        let magnet = transport
+            .captured
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("createtorrent must receive a magnet field");
+        assert_eq!(magnet, "magnet:?xt=urn:btih:abc123");
+        assert_ne!(magnet, "ABC123", "the raw hash must never be sent");
     }
 }

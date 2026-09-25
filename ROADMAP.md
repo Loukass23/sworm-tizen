@@ -1,199 +1,167 @@
 # Sworm → Harbor / Kroma Execution Roadmap
 
-Sequential, phase-by-phase plan to take Sworm from its current raw state to the
-target state: an immersive **Harbor** UI and **Kroma**-grade performance on
+Sequential, phase-by-phase plan to take Sworm to its target state: an immersive
+**Harbor** UI, **Kroma**-grade performance, and full tracking integration on
 Samsung Tizen 9.0 (low-power ARM).
 
 > Handoff document for the autonomous Builder Agent. Each phase gates the next:
 > do not begin a phase until the previous phase's Success Criteria are objectively met.
 
-## Current-state facts (baseline)
+## Current state (implemented)
 
-- Focus styling is already compositor-only (`transform` / `background-color` /
-  `outline-color`) in `client/src/index.css:36`, **but** `FocusableCard.tsx:34`
-  uses native `scrollIntoView` (layout-thrashing) and `.card__play` uses a CSS
-  `drop-shadow` filter (`index.css:205`) — both violate the GPU budget.
-- Hero is a synthetic gradient (`client/src/components/Hero.tsx`,
-  `client/src/lib/theme.ts`); the backend returns `poster_url: None`
-  (`backend/src/api/library.rs:157`) and only serves SVG placeholders
-  (`backend/src/api/poster.rs`).
-- Player already uses AVPlay but drives time via a 500ms `setInterval` poll
-  (`client/src/components/player/MediaSurface.tsx:49-55`) instead of native
-  callbacks; no buffering/error handling.
+- **Custom index-based spatial navigation** replaces norigin:
+  `client/src/lib/navigation.ts` exposes `useFocusable` / `useScopeLayout` /
+  `setFocus` with `grid` / `row` / `column` / `auto` layouts, a mounted-node
+  fallback for windowed grids, and one rAF-throttled move per frame. No DOM
+  measurement on the focus path; only `transform` / `opacity` /
+  `background-color` / `outline-color` are animated.
+- **Catalog-first dashboard** (`client/src/App.tsx`, `HomeView.tsx`): Popular /
+  New / Featured rows for Movies and Series, sourced from Cinemeta
+  (`backend/src/api/catalog.rs`), rendered as virtualized, transform-panned shelves.
+- **Search + series picker**: on-screen-keyboard search (`SearchView.tsx`) and a
+  season/episode picker (`SeriesDetailView.tsx`), both driven by the same nav grid.
+- **Player OSD** (`PlayerScreen.tsx`): Back / Play-Pause / Info / Audio in a
+  dedicated button row, a scrub bar that owns Left/Right seeking, buffering
+  spinner, error/retry, and a stream-info overlay with a WASM-computed
+  "Compatibility" score.
+- **Provider pipeline** (`backend/src/providers/`, `api/streams.rs`): Stremio →
+  TorBox resolution, Cinemeta catalog/search/meta endpoints, stream caching,
+  exact-title search ranking.
+- **Observability**: `TraceLayer` request logging + a client-side error beacon
+  (`GET /api/v1/clientlog`) so on-device failures surface in the backend log.
+- **WASM spike**: `modules/rank-wasm` + `client/src/lib/streamScore.ts`
+  (see `docs/wasm-investigation.md`). Standard WebAssembly is confirmed viable on
+  Chromium M120; `Tizen WASM Player` was evaluated and rejected for now.
 
----
+> Local library (scanner-backed) content was intentionally shelved in favour of
+> the catalog-first dashboard; it can be re-introduced as a source in Phase 2.
 
-## Phase 1 — Spatial Optimization (Kroma Foundation)
+## Phase 1 — Performance hardening (verify & close gaps)
 
-**Phase Goal:** Make every D-pad action commit within a single compositor frame
-with zero layout thrash, so 60fps traversal is guaranteed before any visual work.
-
-### Autonomous Tasks
-
-1. **Audit and neutralize non-compositor properties.** Enumerate every
-   animated/transitioned CSS property and every focus-path JS write; remove all
-   `filter` / `drop-shadow` / `backdrop-filter` and any property that changes box
-   geometry during focus/scroll.
-2. **Replace `scrollIntoView` with transform-based shelf panning.** Swap the
-   native scroll at `client/src/components/FocusableCard.tsx:34` for a
-   `translate3d` row transform computed from the focused index.
-3. **Batch focus commits in `requestAnimationFrame`.** Route all focus-driven DOM
-   mutations (scroll offset, hero, focus ring) through a single rAF tick so one
-   keypress produces exactly one paint.
-4. **Virtualize shelves.** Window each horizontal row to a visible slice +
-   overscan so catalog size never scales DOM node count.
-5. **Install a measurement harness.** Add a debug-gated rAF FPS meter + long-task
-   detector to prove the budget is met on the emulator.
-
-### Implementation Directives
-
-- Use `translate3d` for all movement; never `left` / `top` / `margin` /
-  `scrollLeft` on the focus path.
-- Animate only `transform`, `opacity`, `background-color`, `outline-color`.
-  No CSS `filter` / `backdrop-filter` / `box-shadow` anywhere in the hot path
-  (remove the `.card__play` `drop-shadow`).
-- Virtualization must remain spatial-navigation-safe: prefer a custom
-  `translate3d` windowed list over `react-window`, because `react-window` unmounts
-  offscreen nodes and thereby drops them from the norigin focus registry.
-  If `react-window` is used, focus keys must stay deterministic and the focus
-  registry must be reconciled on every window shift. Overscan must cover at least
-  one full spatial step in each direction.
-- Register only mounted nodes; drive scroll containment from the focus index, not
-  `scrollIntoView`.
-- Apply `will-change: transform` **only** to the currently focused/animating node;
-  strip it when idle. Use `content-visibility: auto` on offscreen shelves.
-- `prefers-reduced-motion` must disable all transitions.
-
-### Success Criteria
-
-- Scripted 100-card traversal on the Tizen emulator holds 60fps with zero frames
-  >16.6ms (FPS harness output).
-- `Performance` profile shows no forced reflow/layout during traversal (zero
-  "Recalculate Style" spikes on keypress).
-- Computed styles contain no `filter` / `backdrop-filter`; DOM node count stays
-  flat as the catalog grows past 200 items.
-
----
-
-## Phase 2 — UI/UX Implementation (Harbor)
-
-**Phase Goal:** Deliver the immersive Harbor UI — real Hero backdrops, refined
-typography, and seamless focus states — without reintroducing any non-compositor cost.
+**Phase Goal:** Prove the compositor budget on the real panel and close the
+remaining VRAM/DOM leaks so 60fps traversal is guaranteed before further work.
 
 ### Autonomous Tasks
 
-1. **Surface real artwork end-to-end.** Populate `poster_url` in
-   `backend/src/api/library.rs:157` and add a landscape/backdrop art source
-   (provider metadata when available, else `/api/v1/media/{id}/poster` SVG
-   fallback); expose it in `MediaSummary`.
-2. **Rebuild Hero with real backdrops.** Replace the `heroGradient` fill
-   (`client/src/components/Hero.tsx`) with layered imagery + a pre-rendered dim
-   gradient overlay (no blur), dual-layer opacity crossfade, and offscreen
-   preloading.
-3. **Define a TV type/space token system.** Establish a scale, spacing, and accent
-   tokens (Tailwind v4 theme extension or CSS custom props) and apply them to
-   `spotlight`, `shelf`, `badge`, and `card` typography.
-4. **Refine focus states.** Rebuild the `.tv-focusable` treatment into an elegant
-   focus language (scale + accent ring + subtle lift) using only compositor
-   properties; add enter/pressed states.
-5. **Add loading/empty/error/skeleton states.** Transform-animated shimmer (no
-   filter), with lazy image loading (`loading="lazy"`, `decoding="async"`) and caching.
-
-### Implementation Directives
-
-- Debounce Hero image state by **300ms** before committing; crossfade two stacked
-  layers via `opacity`; preload the next likely backdrop offscreen.
-- No `backdrop-filter` blur — use the existing pre-rendered gradient dim
-  (`Hero.tsx` / `index.css:80`).
-- All imagery lazy-loaded and async-decoded; never decode a full-res image for a
-  280px card.
-- Focus ring must remain `outline-color` / `transform` / `background-color` only;
-  no repaint-triggering glow.
+1. **Run the FPS harness on the TV.** Drive the `perf` HUD on the physical Tizen 9.0
+   panel (not just the emulator/browser) during a 100-card traversal; record
+   long-task (>16.6ms) and dropped-frame counts.
+2. **Audit `will-change` discipline.** Confirm it is applied only to the focused /
+   animating node and stripped when idle; add `content-visibility: auto` to
+   offscreen shelves if not already present.
+3. **Enforce VRAM/DOM budgets.** Cap mounted shelf nodes + concurrent Hero layers,
+   and verify heap stability across repeated player open/close with devtools snapshots.
+4. **Re-verify `prefers-reduced-motion`** across all newly added screens (search
+   keyboard, episode grid, OSD).
 
 ### Success Criteria
 
-- Visual parity with the Harbor reference on the emulator at 1080p; focus
-  transition is single-frame.
-- Hero swap during fast horizontal traversal causes no dropped frame (FPS
-  harness) and no image flash.
-- Network panel shows images fetched once and cached; offscreen images released.
+- The scripted traversal holds 60fps on the physical TV with zero frames >16.6ms.
+- No forced reflow during traversal; DOM node count stays flat as catalogs grow.
+- Heap is flat after a 30-minute soak of open/close cycles.
 
----
+## Phase 2 — Catalog & content polish
 
-## Phase 3 — Native Player Integration
-
-**Phase Goal:** Complete and harden the Tizen AVPlay path so play/pause/seek/resume
-are native, callback-driven, and glitch-free, fully decoupled from the OSD UI.
+**Phase Goal:** Make the catalog experience feel complete and reconnect optional
+local content without regressing the catalog-first flow.
 
 ### Autonomous Tasks
 
-1. **Replace polling with native AVPlay callbacks.** Drive time from
-   `ontimeupdate` / listener callbacks instead of the `MediaSurface.tsx:49-55`
-   `setInterval` poll; handle `buffering`, `error`, and `completed` events.
-2. **Harden the AVPlay lifecycle.** Correct `open → setDisplayRect → prepare →
-   play` ordering, display-mode setup, and full teardown on unmount to prevent
-   leaks/black frames.
-3. **Build the OSD control set.** Focusable play/pause, a scrubbing seek bar
-   (D-pad left/right), 15s fine-seek, and back; drive them through the
-   `MediaSurfaceHandle` only.
-4. **Persist resume state.** POST to `/api/v1/playback/progress` throttled
-   (e.g., every 5s + on exit); resume from `media.resume.position_ms` on open
-   (already seeded).
-5. **Add buffering/error UX.** Compositor-only spinner, retry on network error,
-   and graceful fallback to the HTML5 `<video>` engine for unsupported codecs
-   (path already exists).
-
-### Implementation Directives
-
-- Use the Tizen AVPlay API (`webapis.avplay`), not HTML5 `<video>`, as the
-  primary TV engine.
-- Time/state updates must come from native callbacks, not `setInterval` polling.
-- Never render the OSD inside the AVPlay object; keep it as an overlay (already
-  the case) and toggle via `opacity` only.
-- Keep the `MediaSurface` imperative-handle API stable so the OSD stays decoupled.
+1. **Local library re-integration (optional source).** Add a `Library` toggle or a
+   merged view so scanner-backed `media_items` (Movies/Series/Anime) appear
+   alongside Cinemeta rows; unify the two behind the existing `Playable` model.
+2. **Resume & favorites for catalog items.** Extend `playback/progress` to a string
+   key (`catalog:tt…` / `catalog:tt…:S:E`) so resume survives for titles with no
+   local row; surface a "Continue Watching" row from persisted progress.
+3. **Artwork + empty/error states.** Add image caching/eviction, series-poster
+   fallbacks, and polished empty/error/skeleton states for every shelf.
+4. **Search UX.** Add a results header with match counts, "no results" styling, and
+   clear/back affordances on the keyboard row.
 
 ### Success Criteria
 
-- Play/pause/seek/resume all verified on the Tizen emulator via AVPlay; no polling
-  timers active.
-- Resume position persists across app relaunch and deep-link launch.
+- Resume works for a catalog title across app relaunch (no local row required).
+- The dashboard renders correctly with zero local files and with a populated library.
+
+## Phase 3 — Native player hardening
+
+**Phase Goal:** Verify and harden the Tizen AVPlay path on-device so
+play/pause/seek/resume are native, callback-driven, and glitch-free.
+
+### Autonomous Tasks
+
+1. **Verify AVPlay on the physical TV.** Open a resolved stream (TorBox direct URL)
+   and confirm hardware decode, audio-track switching, and clean teardown.
+2. **Buffering/error hardening.** Confirm the buffering spinner and error/retry
+   surface correctly for a slow/uncached torrent; ensure `onstreamcompleted`
+   routes through the existing `onEnded` → back path.
+3. **Resume persistence.** Persist `playback/progress` on the throttle cadence and
+   on exit for both local and catalog items (Phase 2 keying).
+4. **Subtitle/track edge cases.** Gracefully handle streams with no audio tracks
+   and unsupported codecs (fall back to HTML5 `<video>` where possible).
+
+### Success Criteria
+
+- Play/pause/seek/resume verified on the Tizen panel via AVPlay; no polling timers.
 - No white flash or dropped frame on open/close; buffering spinner appears on slow
   start and error retry works.
 
----
+## Phase 4 — Tracking integration (Simkl)
 
-## Phase 4 — Polish
+**Phase Goal:** Sync watch state with [Simkl](https://simkl.com) so progress,
+history, and watchlist survive outside the app and drive resume and "Up Next" rows.
+
+### Autonomous Tasks
+
+1. **Credentials + OAuth.** Add Simkl client id/secret to config and a tracker
+   settings table; implement the Simkl OAuth2 PIN flow and persist access +
+   refresh tokens in SQLite. The token never leaves the backend.
+2. **Scrobble.** POST start/pause/stop scrobbles from playback, keyed by IMDb id
+   (`tt…` / `tt…:S:E`), on the existing throttled `persist` cadence. Fire-and-forget:
+   a failed sync must never block or disturb playback.
+3. **Sync watchlist + history.** Import Simkl watchlist / "watching" / completed as
+   dashboard rows (or merge with local progress); push "completed" on `onEnded`.
+4. **Resume sync.** Map Simkl progress back into `playback_state` so resume works
+   on a fresh install with no local DB.
+5. **Rate-limit + idempotency.** Debounce writes, retry with backoff, and de-dupe
+   repeated scrobbles for the same position.
+
+### Implementation Directives
+
+- Backend owns all Simkl HTTP and token storage; the TV never sees the token.
+- Use IMDb ids as the canonical key (already the catalog's identity).
+- Reuse the existing `provider_settings`/`tracker_settings` SQLite pattern.
+
+### Success Criteria
+
+- Play/pause/completed scrobbles reach Simkl for a catalog title; the Simkl
+  watchlist renders as a dashboard row.
+- Resume from Simkl progress works after a fresh install (no local DB).
+- Tracker calls add no measurable latency or jank to playback.
+
+## Phase 5 — Release & soak
 
 **Phase Goal:** Make the app crash-resistant, memory-bounded, and release-ready
 across deep-link, back-navigation, and soak scenarios.
 
 ### Autonomous Tasks
 
-1. **Enforce VRAM/DOM budgets.** Cap mounted nodes, release offscreen shelf images
-   on unmount, cap concurrent Hero layers to 2, and verify heap stability via
-   devtools snapshots.
-2. **Close navigation edge cases.** Back-key behavior across all screens, focus
-   restoration when returning from the player, focus trap inside the player OSD,
-   per-shelf focus memory, and the deep-link → player → home path.
-3. **Accessibility + motion pass.** Full `prefers-reduced-motion`, visible focus
+1. **Close navigation edge cases.** Back-key behavior across every screen, focus
+   restoration returning from the player/detail, per-shelf focus memory, and the
+   deep-link → player → home path (re-enable deep-link handling for catalog items).
+2. **Accessibility + motion pass.** Full `prefers-reduced-motion`, visible focus
    states, screen-reader labels, high-contrast focus ring.
-4. **Resilience.** Global error boundary, API retry, and graceful offline behavior
-   with no white screens.
-5. **Release QA.** Run `typecheck`, `lint`, and `cargo test`; build (`build:tizen`)
-   + `package:wgt`; install on the emulator; execute a scripted smoke test recording
-   FPS and memory.
-
-### Implementation Directives
-
-- Maintain a strict image pool with explicit release; no unbounded `<img>` retention.
-- All added motion respects `prefers-reduced-motion`.
-- Do not regress Phase 1–3 guarantees; any new visual must be compositor-only.
+3. **Resilience.** Global error boundary + API retry + graceful offline behaviour
+   with no white screens (the client beacon should stay silent during QA).
+4. **Release QA.** Run `typecheck`, `lint`, and `cargo test`; build
+   (`build:tizen`) + `package:wgt`; install on the panel; execute a scripted smoke
+   test recording FPS and memory.
 
 ### Success Criteria
 
-- Zero console errors during the smoke test; 30-minute soak shows no OOM, no crash,
-  and flat heap.
-- Deep-link launch, back-navigation, focus restoration, and seek all behave
-  correctly on the emulator.
+- Zero console errors (and zero client-log beacons) during the smoke test; a
+  30-minute soak shows no OOM, no crash, and flat heap.
+- Deep-link launch, back-navigation, focus restoration, seek, and scrobbling all
+  behave correctly on the panel.
 - `pnpm build:tizen` + `package:wgt` succeed and the WGT installs and launches from
   Smart Hub.

@@ -12,8 +12,9 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 ```
 ┌────────────────────────────┐        ┌─────────────────────────────────────┐
 │  Client  (React 19 / Vite) │  HTTP  │  Backend  (Rust / Axum / SQLite)     │
-│  - Big Picture UI          │ ─────▶ │  - Library index + scanner           │
+│  - Catalog-first dashboard │ ─────▶ │  - Library index + scanner           │
 │  - Spatial navigation      │        │  - Byte-range media streaming        │
+│  - Search + series picker  │        │  - Cinemeta catalogs + search        │
 │  - MediaSurface player     │        │  - Provider engine (Stremio/TorBox)  │
 │  - Tizen AVPlay / deep-link│        │  - Anime metadata (Jikan) + cache    │
 └────────────────────────────┘        │  - Smart Hub preview generator       │
@@ -23,8 +24,8 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 | Component | Path                  | Stack                                                               |
 | --------- | --------------------- | ------------------------------------------------------------------- |
 | Backend   | `backend/`            | Rust, Axum, Tokio, Tower-HTTP, SQLite (`rusqlite`, WAL)             |
-| Client    | `client/`             | React 19, Vite, TypeScript, Tailwind v4, norigin-spatial-navigation |
-| Modules   | `modules/` (reserved) | sidecar extensibility (scrapers / trackers)                         |
+| Client    | `client/`             | React 19, Vite, TypeScript, Tailwind v4, custom spatial navigation |
+| Modules   | `modules/`            | sidecar extensibility — `rank-wasm` (WASM stream-scorer spike)      |
 
 ---
 
@@ -40,21 +41,32 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 - `GET /library` — paginated feeds with sorting/filtering (kind, series, progress, favorites, search).
 - `GET /media/:id`, `GET /series/:id` — details + seasons/episodes + resume position.
 - `POST /playback/progress`, `POST /media/:id/favorite`, `POST /scan`.
+- `GET /catalogs`, `GET /catalog/{type}/{id}`, `GET /catalog/{type}/{id}/meta` — Cinemeta catalog rows and series meta (episode list).
+- `GET /catalog/search?q=` — free-text title search across movies and series (exact-title ranked).
+- `POST /catalog/stream` — resolve a catalog item (by IMDb id) to a playable direct URL.
+- `GET /clientlog` — client-side error beacon, surfaced in the backend log (on-device diagnostics).
 - `GET /media/*path` — hardened byte-range streaming (no buffering, CPU ≈ 0).
 
 **Big Picture UI**
 
-- Hero/spotlight with dimmed gradient backdrop, metadata badges, and horizontal shelves ("Continue Watching", "Movies", "Series").
-- Spatial navigation (`norigin-spatial-navigation`) with memoized shelves/cards so a hero change never reconciles the catalog grid.
+- Catalog-first dashboard: Popular / New / Featured rows for Movies and Series, sourced from Cinemeta and rendered as virtualized, transform-panned shelves.
+- Search screen with an on-screen keyboard (no IME needed) and a series detail view with a season/episode picker.
+- Custom index-based spatial navigation (measurement-free, rAF-batched) with memoized shelves/cards so a hero change never reconciles the grid.
 
 **Decoupled player**
 
 - `MediaSurface` exposes `play` / `pause` / `seek` / `setSource` via an imperative handle; the OSD is fully separate. Primary engine is HTML5 `<video>`; on Tizen it swaps to native `<object type="application/avplayer">`.
+- Focusable OSD (Back / Play-Pause / Info / Audio + a scrub bar that owns Left/Right seeking); the stream-info overlay shows a WASM-computed "Compatibility" score.
 
 **Provider engine** (`backend/src/providers/`)
 
 - `Provider` + `DebridProvider` traits, a Stremio addon-protocol consumer (AIOStreams-compatible), a TorBox debrid client, and a `Resolver` that routes torrents → debrid → direct HTTPS URL.
+- Cinemeta is the default metadata addon and now also drives dashboard catalogs and free-text search.
 - Anime metadata resolver (Jikan) with absolute↔season episode normalization and SQLite caching.
+
+**WebAssembly spike**
+
+- `modules/rank-wasm` — a dependency-free Rust crate compiled to `wasm32-unknown-unknown` that scores torrent release strings on-device; loaded by `client/src/lib/streamScore.ts` (with a JS fallback) and surfaced as a "Compatibility" row in the info overlay. See `docs/wasm-investigation.md` for the full findings and recommendation.
 
 **Tizen / Smart Hub**
 
@@ -73,6 +85,7 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 - **Node.js ≥ 22** and **pnpm** (`corepack enable` recommended; pinned to `pnpm@10.22.0`).
 - **Rust** (stable; `cargo` + a C compiler for bundled SQLite).
 - **Tizen Studio** (with `tizen` CLI + a signing profile) — only for TV packaging.
+- **WebAssembly** — optional; only needed to rebuild the `rank-wasm` spike: `rustup target add wasm32-unknown-unknown` (no `wasm-bindgen` toolchain required).
 
 ---
 
@@ -113,6 +126,7 @@ Open `http://localhost:5173`. Navigation is D-pad based: arrow keys move focus, 
 ```bash
 pnpm build:server     # cargo build --release -> target/release/sworm-backend
 pnpm build:client     # tsc + vite build -> client/dist
+pnpm build:wasm       # compile modules/rank-wasm -> client/src/wasm/rank.wasm
 pnpm lint:client      # eslint
 ```
 
@@ -182,9 +196,9 @@ docker compose restart sworm
 ## Testing
 
 ```bash
-cargo test                     # backend: routes, streaming, scanner, providers, Tizen preview
+cargo test                     # backend: routes, streaming, scanner, providers, Tizen preview + WASM ranker
 pnpm --filter sworm-client typecheck
 pnpm --filter sworm-client lint
 ```
 
-Backend integration tests cover every route, byte-range streaming + path-traversal protection, the scan/reconcile watcher, the Stremio→TorBox pipeline (mocked), and the Smart Hub preview schema.
+Backend integration tests cover every route (including the Cinemeta catalog/search/stream endpoints and the client-log beacon), byte-range streaming + path-traversal protection, the scan/reconcile watcher, the Stremio→TorBox pipeline (mocked), and the Smart Hub preview schema. The WASM ranker crate has its own unit tests.

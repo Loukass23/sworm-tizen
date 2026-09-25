@@ -386,3 +386,108 @@ async fn stream_resolve_requires_configured_addons() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert!(v["error"].as_str().unwrap().contains("no stream addons"));
 }
+
+#[tokio::test]
+async fn catalog_progress_round_trips_and_surfaces_in_continue() {
+    let h = harness().await;
+
+    // A movie, then an episode (which must key as `tt…:S:E`).
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/progress",
+        r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","position_ms":42000,"duration_ms":8100000,"completed":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/progress",
+        r#"{"imdb_id":"tt0903747","media_type":"series","title":"Breaking Bad","season":1,"episode":1,"position_ms":90000,"completed":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A completed item must be excluded from the continue list.
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/progress",
+        r#"{"imdb_id":"tt0111161","media_type":"movie","title":"The Shawshank Redemption","position_ms":5000,"completed":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "completed items must not appear: {items:?}");
+
+    let movie = items.iter().find(|i| i["imdb_id"] == "tt0133093").unwrap();
+    assert_eq!(movie["key"], "tt0133093");
+    assert_eq!(movie["progress"]["position_ms"], 42000);
+
+    let episode = items.iter().find(|i| i["imdb_id"] == "tt0903747").unwrap();
+    assert_eq!(episode["key"], "tt0903747:1:1");
+    assert_eq!(episode["season"], 1);
+    assert_eq!(episode["episode"], 1);
+    assert_eq!(episode["progress"]["position_ms"], 90000);
+}
+
+#[tokio::test]
+async fn catalog_progress_updates_existing_key() {
+    let h = harness().await;
+
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/progress",
+        r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","position_ms":1000,"completed":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/progress",
+        r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","position_ms":2000,"completed":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "same key must upsert, not duplicate");
+    assert_eq!(items[0]["progress"]["position_ms"], 2000);
+}
+
+#[tokio::test]
+async fn simkl_unconfigured_is_inert() {
+    let h = harness().await;
+
+    let (status, body) = get(&h.router, "/api/v1/simkl/status").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["configured"], false);
+    assert_eq!(v["connected"], false);
+
+    // Scrobble is a silent no-op (no token, no client id).
+    let (status, body) = post_json(
+        &h.router,
+        "/api/v1/simkl/scrobble",
+        r#"{"action":"start","imdb_id":"tt0133093","media_type":"movie","position_ms":1000}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["skipped"], true);
+
+    // Connect requires a client id.
+    let (status, _) = post_json(&h.router, "/api/v1/simkl/connect", "{}").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Watchlist returns empty when unconfigured.
+    let (status, body) = get(&h.router, "/api/v1/simkl/watchlist").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 0);
+}

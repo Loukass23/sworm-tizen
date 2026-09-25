@@ -109,7 +109,17 @@ export function SeriesDetailView({ item, onPlay, onBack }: SeriesDetailViewProps
           poster_url: detail.poster_url,
           backdrop_url: detail.backdrop_url,
           media_id: null,
-          resume: null,
+          resume: resolved.resume,
+          catalog: {
+            imdb_id: detail.imdb_id,
+            media_type: "series",
+            title: detail.name,
+            poster_url: detail.poster_url,
+            backdrop_url: detail.backdrop_url,
+            year: detail.year,
+            season: episode.season,
+            episode: episode.episode,
+          },
         })
       } catch {
         setResolveError("No playable stream found for this episode. Try another one.")

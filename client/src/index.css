@@ -208,6 +208,13 @@ body {
 .shelf {
   padding: 0 var(--shelf-pad);
   animation: shelf-in 320ms ease-out both;
+  /*
+   * Vertical virtualization: offscreen shelves skip layout/paint while their
+   * intrinsic footprint is retained (so the scroll height never jumps). Costs
+   * nothing when visible, and keeps the rendered DOM flat as rows grow.
+   */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 360px;
 }
 
 @keyframes shelf-in {
@@ -1126,4 +1133,117 @@ body {
 
 .resolving--error {
   gap: 28px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Local library screen
+ * ------------------------------------------------------------------ */
+.library {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0a0a0a;
+}
+
+.library__head {
+  padding: 40px var(--shelf-pad) 0;
+}
+
+.library__title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.library__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0 48px;
+}
+
+.library__status {
+  margin: 0;
+  padding: 40px var(--shelf-pad);
+  font-size: 22px;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------ *
+ * Simkl connection screen
+ * ------------------------------------------------------------------ */
+.simkl {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 48px var(--shelf-pad) 40px;
+  background: #0a0a0a;
+}
+
+.simkl__header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.simkl__title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.simkl__subtitle {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text-muted);
+}
+
+.simkl__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 24px;
+  max-width: 860px;
+}
+
+.simkl__status {
+  margin: 0;
+  font-size: 22px;
+  color: #e5e5e5;
+}
+
+.simkl__status code {
+  color: var(--accent);
+}
+
+.simkl__pin {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.simkl__url {
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.simkl__code {
+  margin: 0;
+  font-size: 48px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--accent);
+}
+
+.simkl__error {
+  margin: 0;
+  font-size: 18px;
+  color: #fca5a5;
+}
+
+.simkl__actions {
+  display: flex;
+  gap: 20px;
 }

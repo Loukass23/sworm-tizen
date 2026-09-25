@@ -10,10 +10,11 @@ use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::providers::{self, ReqwestTransport, StremioAddon};
 use crate::AppState;
 
@@ -200,12 +201,213 @@ pub async fn stream(
     match super::streams::resolve_stream_url(&state, &target).await {
         Some(resolved) => {
             let meta = super::media::stream_meta(&resolved);
-            Ok(Json(json!({ "stream_url": resolved.url, "stream": meta })))
+            let key = providers::build_target_id(
+                &request.imdb_id,
+                &request.media_type,
+                request.season,
+                request.episode,
+            );
+            let resume = catalog_resume(&state, &key).await;
+            Ok(Json(json!({
+                "stream_url": resolved.url,
+                "stream": meta,
+                "resume": resume,
+            })))
         }
-        None => Err(crate::error::AppError::BadGateway(
+        None => Err(AppError::BadGateway(
             "no playable stream found for this title".to_owned(),
         )),
     }
+}
+
+/// `POST /api/v1/catalog/progress` — persist watch progress for a catalog item.
+#[derive(Deserialize)]
+pub struct ProgressRequest {
+    pub imdb_id: String,
+    pub media_type: String,
+    pub title: String,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    #[serde(default)]
+    pub backdrop_url: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub season: Option<i64>,
+    #[serde(default)]
+    pub episode: Option<i64>,
+    pub position_ms: i64,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
+    pub completed: Option<bool>,
+}
+
+pub async fn progress(
+    State(state): State<AppState>,
+    Json(input): Json<ProgressRequest>,
+) -> AppResult<Json<Value>> {
+    let completed = input.completed.unwrap_or(false);
+    let key = providers::build_target_id(
+        &input.imdb_id,
+        &input.media_type,
+        input.season,
+        input.episode,
+    );
+
+    let conn = state.db.lock().await;
+    conn.execute(
+        "INSERT INTO catalog_progress \
+            (key, imdb_id, media_type, title, poster_url, backdrop_url, year, season, episode, \
+             position_ms, duration_ms, completed, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+         ON CONFLICT(key) DO UPDATE SET \
+            position_ms = excluded.position_ms, \
+            duration_ms = excluded.duration_ms, \
+            completed = excluded.completed, \
+            title = excluded.title, \
+            poster_url = COALESCE(excluded.poster_url, catalog_progress.poster_url), \
+            backdrop_url = COALESCE(excluded.backdrop_url, catalog_progress.backdrop_url), \
+            year = COALESCE(excluded.year, catalog_progress.year), \
+            updated_at = excluded.updated_at",
+        rusqlite::params![
+            key,
+            input.imdb_id,
+            input.media_type,
+            input.title,
+            input.poster_url,
+            input.backdrop_url,
+            input.year,
+            input.season,
+            input.episode,
+            input.position_ms,
+            input.duration_ms,
+            completed as i64,
+            crate::db::now_ms(),
+        ],
+    )?;
+
+    Ok(Json(json!({
+        "key": key,
+        "position_ms": input.position_ms,
+        "duration_ms": input.duration_ms,
+        "completed": completed,
+    })))
+}
+
+/// `GET /api/v1/catalog/continue?limit=` — items with in-progress playback.
+#[derive(Deserialize)]
+pub struct ContinueQuery {
+    limit: Option<u32>,
+}
+
+pub async fn continue_watching(
+    State(state): State<AppState>,
+    Query(query): Query<ContinueQuery>,
+) -> AppResult<Json<Value>> {
+    let limit = query.limit.unwrap_or(20).clamp(1, 50) as i64;
+    let conn = state.db.lock().await;
+
+    let mut stmt = conn.prepare(
+        "SELECT key, imdb_id, media_type, title, poster_url, backdrop_url, year, season, episode, \
+                position_ms, duration_ms, completed \
+         FROM catalog_progress \
+         WHERE position_ms > 0 AND completed = 0 \
+         ORDER BY updated_at DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map([limit], |r| {
+        Ok(json!({
+            "key": r.get::<_, String>(0)?,
+            "imdb_id": r.get::<_, String>(1)?,
+            "media_type": r.get::<_, String>(2)?,
+            "name": r.get::<_, String>(3)?,
+            "poster_url": r.get::<_, Option<String>>(4)?,
+            "backdrop_url": r.get::<_, Option<String>>(5)?,
+            "year": r.get::<_, Option<i64>>(6)?,
+            "season": r.get::<_, Option<i64>>(7)?,
+            "episode": r.get::<_, Option<i64>>(8)?,
+            "progress": {
+                "position_ms": r.get::<_, i64>(9)?,
+                "duration_ms": r.get::<_, Option<i64>>(10)?,
+                "completed": r.get::<_, i64>(11)? != 0,
+            },
+        }))
+    })?;
+
+    let items: Vec<Value> = rows.collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(json!({ "items": items })))
+}
+
+/// `POST /api/v1/catalog/favorite` — toggle a catalog item's favorite flag.
+#[derive(Deserialize)]
+pub struct FavoriteRequest {
+    pub imdb_id: String,
+    pub media_type: String,
+    pub title: String,
+    pub favorite: bool,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    #[serde(default)]
+    pub backdrop_url: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+}
+
+pub async fn favorite(
+    State(state): State<AppState>,
+    Json(input): Json<FavoriteRequest>,
+) -> AppResult<Json<Value>> {
+    let key = providers::build_target_id(&input.imdb_id, &input.media_type, None, None);
+    let conn = state.db.lock().await;
+
+    if input.favorite {
+        conn.execute(
+            "INSERT INTO catalog_favorites \
+                (key, imdb_id, media_type, title, poster_url, backdrop_url, year, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(key) DO NOTHING",
+            rusqlite::params![
+                key,
+                input.imdb_id,
+                input.media_type,
+                input.title,
+                input.poster_url,
+                input.backdrop_url,
+                input.year,
+                crate::db::now_ms(),
+            ],
+        )?;
+    } else {
+        conn.execute("DELETE FROM catalog_favorites WHERE key = ?1", [&key])?;
+    }
+
+    Ok(Json(json!({ "key": key, "favorite": input.favorite })))
+}
+
+/// Resume position for a catalog target id, or `None` when none is stored.
+async fn catalog_resume(state: &AppState, key: &str) -> Option<Value> {
+    let conn = state.db.lock().await;
+    conn.query_row(
+        "SELECT position_ms, duration_ms, completed FROM catalog_progress WHERE key = ?1",
+        [key],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, i64>(2)? != 0,
+            ))
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .map(|(position_ms, duration_ms, completed)| {
+        json!({
+            "position_ms": position_ms,
+            "duration_ms": duration_ms,
+            "completed": completed,
+        })
+    })
 }
 
 /// Shape a [`crate::providers::stremio::Meta`] into the client's catalog item.

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { setFocus, useBackKey, useFocusable, useInfoKey, useScopeLayout } from "@/lib/navigation"
-import { savePlaybackProgress, type Playable } from "@/lib/api"
+import {
+  saveCatalogProgress,
+  savePlaybackProgress,
+  simklScrobble,
+  type Playable,
+} from "@/lib/api"
 import { formatDuration } from "@/lib/theme"
 import { MediaSurface, type AudioTrack, type MediaSurfaceHandle } from "./MediaSurface"
 import { AudioTracksPanel } from "./AudioTracksPanel"
@@ -100,20 +105,54 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
 
   const persist = useCallback(
     (completed: boolean) => {
-      const mediaId = media.media_id
-      // Catalog items have no numeric library row yet, so resume is not stored.
-      if (mediaId == null) return
       const position = Math.max(0, Math.round(lastPositionRef.current))
       const durationMs = Math.round(lastDurationRef.current)
       if (!completed && position <= 0) return
-      void savePlaybackProgress({
-        media_id: mediaId,
+
+      const mediaId = media.media_id
+      if (mediaId != null) {
+        void savePlaybackProgress({
+          media_id: mediaId,
+          position_ms: position,
+          duration_ms: durationMs > 0 ? durationMs : null,
+          completed,
+        })
+        return
+      }
+
+      // Catalog items (no local row) persist via their IMDb-id target.
+      if (media.catalog) {
+        void saveCatalogProgress(
+          media.catalog,
+          position,
+          durationMs > 0 ? durationMs : null,
+          completed,
+        )
+      }
+    },
+    [media.media_id, media.catalog],
+  )
+
+  // Fire-and-forget Simkl scrobble, only for catalog items (which carry an IMDb
+  // id). Library items have no IMDb id yet, so they are skipped.
+  const scrobble = useCallback(
+    (action: "start" | "pause" | "stop", completed = false) => {
+      const target = media.catalog
+      if (!target) return
+      const position = Math.max(0, Math.round(lastPositionRef.current))
+      const durationMs = Math.round(lastDurationRef.current)
+      void simklScrobble({
+        action,
+        imdb_id: target.imdb_id,
+        media_type: target.media_type,
+        season: target.season,
+        episode: target.episode,
         position_ms: position,
         duration_ms: durationMs > 0 ? durationMs : null,
         completed,
       })
     },
-    [media.media_id],
+    [media.catalog],
   )
 
   // Throttled save while playing, plus an immediate save on unmount/exit.
@@ -123,9 +162,17 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     }, PROGRESS_SAVE_INTERVAL)
     return () => {
       window.clearInterval(id)
-      if (!finishedRef.current) persist(false)
+      if (!finishedRef.current) {
+        persist(false)
+        scrobble("stop", false)
+      }
     }
-  }, [persist])
+  }, [persist, scrobble])
+
+  // Scrobble the playback start once per source.
+  useEffect(() => {
+    if (media.catalog) scrobble("start", false)
+  }, [media.catalog, media.key, scrobble])
 
   // Auto-hide the OSD only while playing; user activity restarts the timer.
   useEffect(() => {
@@ -140,12 +187,14 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     if (playing) {
       surface.pause()
       setPlaying(false)
+      scrobble("pause", false)
     } else {
       void surface.play()
       setPlaying(true)
+      scrobble("start", false)
     }
     showOsd()
-  }, [playing, showOsd])
+  }, [playing, showOsd, scrobble])
 
   const seekBy = useCallback(
     (delta: number) => {
@@ -175,8 +224,9 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const handleEnded = useCallback(() => {
     finishedRef.current = true
     persist(true)
+    scrobble("stop", true)
     onBack()
-  }, [persist, onBack])
+  }, [persist, scrobble, onBack])
 
   const retry = useCallback(() => {
     finishedRef.current = false

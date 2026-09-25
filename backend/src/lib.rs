@@ -7,6 +7,7 @@ pub mod guess;
 pub mod models;
 pub mod providers;
 pub mod scanner;
+pub mod simkl;
 
 use std::sync::Arc;
 

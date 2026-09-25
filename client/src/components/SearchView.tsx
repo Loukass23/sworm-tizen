@@ -132,6 +132,11 @@ export function SearchView({ onOpen, onBack }: SearchViewProps) {
         <div className="search__results">
           {searching && <p className="search__status">Searching…</p>}
           {empty && <p className="search__status">No results for “{query.trim()}”.</p>}
+          {!searching && results.length > 0 && (
+            <p className="search__status">
+              {results.length} {results.length === 1 ? "result" : "results"}
+            </p>
+          )}
           {!searching &&
             resultRows.map((row, rowIndex) => (
               <div className="search__grid" key={rowIndex}>

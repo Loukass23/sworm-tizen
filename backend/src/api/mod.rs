@@ -6,6 +6,7 @@ mod media;
 mod playback;
 mod poster;
 mod scan;
+mod simkl;
 mod stream;
 mod streams;
 mod tizen;
@@ -22,6 +23,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/catalogs", get(catalog::list))
         .route("/api/v1/catalog/search", get(catalog::search))
         .route("/api/v1/catalog/stream", post(catalog::stream))
+        .route("/api/v1/catalog/continue", get(catalog::continue_watching))
+        .route("/api/v1/catalog/progress", post(catalog::progress))
+        .route("/api/v1/catalog/favorite", post(catalog::favorite))
         .route("/api/v1/catalog/{media_type}/{id}", get(catalog::catalog))
         .route("/api/v1/catalog/{media_type}/{id}/meta", get(catalog::detail))
         .route("/api/v1/library", get(library::list))
@@ -37,6 +41,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/streams/resolve", post(streams::resolve))
         .route("/api/v1/anime/search", get(anime::search))
         .route("/api/v1/anime/{id}", get(anime::details))
+        .route("/api/v1/simkl/status", get(simkl::status))
+        .route("/api/v1/simkl/connect", post(simkl::connect))
+        .route("/api/v1/simkl/poll", post(simkl::poll))
+        .route("/api/v1/simkl/disconnect", post(simkl::disconnect))
+        .route("/api/v1/simkl/scrobble", post(simkl::scrobble))
+        .route("/api/v1/simkl/watchlist", get(simkl::watchlist))
         .route("/api/v1/tizen/preview.json", get(tizen::preview))
         .route("/api/v1/clientlog", get(clientlog))
         .route("/media/{*path}", get(stream::stream))

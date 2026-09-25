@@ -167,6 +167,25 @@ export function fetchMediaDetail(id: number): Promise<MediaDetail> {
   return requestWithRetry<MediaDetail>(`${BASE_URL}/api/v1/media/${id}`)
 }
 
+/** Map a local-library detail onto the unified `Playable` shape. */
+export function playableFromDetail(detail: MediaDetail): Playable {
+  const title =
+    detail.kind === "episode" && detail.series_title
+      ? `${detail.series_title} · S${detail.season_number ?? "?"} E${detail.episode_number ?? "?"}`
+      : detail.title
+  return {
+    key: `media:${detail.id}`,
+    title,
+    stream_url: detail.stream_url,
+    stream: detail.stream ?? null,
+    poster_url: detail.poster_url,
+    backdrop_url: detail.backdrop_url,
+    media_id: detail.id,
+    resume: detail.resume,
+    catalog: null,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Catalog (Cinemeta-backed discovery)
 // ---------------------------------------------------------------------------
@@ -203,9 +222,35 @@ export interface CatalogDetail extends CatalogItem {
   episodes: CatalogEpisode[]
 }
 
+/** A catalog item with in-progress playback, for the Continue Watching row. */
+export interface CatalogContinueItem extends CatalogItem {
+  key: string
+  season: number | null
+  episode: number | null
+  progress: Progress
+}
+
+/** Identity needed to persist progress for a catalog item. */
+export interface CatalogProgressTarget {
+  imdb_id: string
+  media_type: "movie" | "series"
+  title: string
+  poster_url: string | null
+  backdrop_url: string | null
+  year: number | null
+  season: number | null
+  episode: number | null
+}
+
+export interface CatalogStreamResult {
+  stream_url: string
+  stream: StreamMeta | null
+  resume: Progress | null
+}
+
 /**
  * A resolved item handed to the player. Catalog items carry no numeric library
- * id, so `media_id` is null and progress is not persisted for them.
+ * id, so `media_id` is null and progress is persisted via `catalog`.
  */
 export interface Playable {
   /** Stable identity: `tt…` (movie) or `tt…:S:E` (episode). */
@@ -217,6 +262,7 @@ export interface Playable {
   backdrop_url: string | null
   media_id: number | null
   resume: Progress | null
+  catalog: CatalogProgressTarget | null
 }
 
 export async function fetchCatalogs(): Promise<CatalogEntry[]> {
@@ -253,13 +299,116 @@ export interface ResolveInput {
   year?: number | null
 }
 
-export function resolveCatalogStream(
-  input: ResolveInput,
-): Promise<{ stream_url: string; stream: StreamMeta | null }> {
-  return requestPost<{ stream_url: string; stream: StreamMeta | null }>(
-    `${BASE_URL}/api/v1/catalog/stream`,
-    input,
+export function resolveCatalogStream(input: ResolveInput): Promise<CatalogStreamResult> {
+  return requestPost<CatalogStreamResult>(`${BASE_URL}/api/v1/catalog/stream`, input)
+}
+
+/** In-progress catalog items, newest first (Continue Watching). */
+export async function fetchCatalogContinue(limit = 20): Promise<CatalogContinueItem[]> {
+  const page = await requestWithRetry<{ items: CatalogContinueItem[] }>(
+    `${BASE_URL}/api/v1/catalog/continue?limit=${limit}`,
   )
+  return page.items
+}
+
+/**
+ * Persist catalog watch progress. Fire-and-forget: a failed save must never
+ * break playback.
+ */
+export async function saveCatalogProgress(
+  target: CatalogProgressTarget,
+  positionMs: number,
+  durationMs: number | null,
+  completed: boolean,
+): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/catalog/progress`, {
+      ...target,
+      position_ms: positionMs,
+      duration_ms: durationMs,
+      completed,
+    })
+  } catch {
+    // Offline / server down — resume state is best-effort.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Simkl tracking
+// ---------------------------------------------------------------------------
+
+export interface SimklStatus {
+  configured: boolean
+  connected: boolean
+  user: string | null
+}
+
+export interface SimklPin {
+  user_code: string
+  verification_url: string
+  expires_in: number
+  interval: number
+}
+
+export interface SimklWatchlistItem {
+  imdb_id: string
+  media_type: "movie" | "series"
+  name: string
+  poster_url: string | null
+}
+
+export interface ScrobbleInput {
+  action: "start" | "pause" | "stop"
+  imdb_id: string
+  media_type: "movie" | "series"
+  season: number | null
+  episode: number | null
+  position_ms: number
+  duration_ms: number | null
+  completed: boolean
+}
+
+export function fetchSimklStatus(): Promise<SimklStatus> {
+  return requestWithRetry<SimklStatus>(`${BASE_URL}/api/v1/simkl/status`)
+}
+
+export function simklConnect(): Promise<SimklPin> {
+  return requestPost<SimklPin>(`${BASE_URL}/api/v1/simkl/connect`, {})
+}
+
+export function simklPoll(): Promise<{ connected: boolean; pending?: boolean }> {
+  return requestPost<{ connected: boolean; pending?: boolean }>(
+    `${BASE_URL}/api/v1/simkl/poll`,
+    {},
+  )
+}
+
+export async function simklDisconnect(): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/simkl/disconnect`, {})
+  } catch {
+    // best-effort
+  }
+}
+
+/** Fire-and-forget scrobble; never blocks or disturbs playback. */
+export async function simklScrobble(input: ScrobbleInput): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/simkl/scrobble`, input)
+  } catch {
+    // offline / disconnected — ignore
+  }
+}
+
+export async function fetchSimklWatchlist(limit = 50): Promise<SimklWatchlistItem[]> {
+  try {
+    const page = await requestWithRetry<{ items: SimklWatchlistItem[] }>(
+      `${BASE_URL}/api/v1/simkl/watchlist?limit=${limit}`,
+    )
+    return page.items
+  } catch {
+    return []
+  }
 }
 
 /**

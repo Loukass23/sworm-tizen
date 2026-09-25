@@ -12,6 +12,10 @@ interface HomeViewProps {
   catalogs: CatalogEntry[]
   /** Catalog items keyed by `${media_type}/${catalog_id}`. */
   shelves: Record<string, CatalogItem[]>
+  /** In-progress items (already re-keyed on their target id). */
+  continueWatching: CatalogItem[]
+  /** Simkl watchlist (empty unless connected). */
+  simklWatchlist: CatalogItem[]
   hero: CatalogItem | null
   loading: boolean
   loadError: boolean
@@ -20,13 +24,19 @@ interface HomeViewProps {
   onSelect: (item: CatalogItem) => void
   onRetry: () => void
   onOpenSearch: () => void
+  onOpenLibrary: () => void
+  onOpenSimkl: () => void
 }
 
 const SEARCH_KEY = "nav-search"
+const LIBRARY_KEY = "nav-library"
+const SIMKL_KEY = "nav-simkl"
 
 export function HomeView({
   catalogs,
   shelves,
+  continueWatching,
+  simklWatchlist,
   hero,
   loading,
   loadError,
@@ -35,6 +45,8 @@ export function HomeView({
   onSelect,
   onRetry,
   onOpenSearch,
+  onOpenLibrary,
+  onOpenSimkl,
 }: HomeViewProps) {
   const [showExit, setShowExit] = useState(false)
 
@@ -42,13 +54,18 @@ export function HomeView({
     .map((entry) => ({ entry, items: shelves[`${entry.media_type}/${entry.id}`] ?? [] }))
     .filter((shelf) => shelf.items.length > 0)
 
-  const isEmpty = visibleShelves.length === 0
-  const firstKey = visibleShelves[0]?.items[0]
-    ? catalogFocusKey(visibleShelves[0].items[0])
-    : SEARCH_KEY
+  const isEmpty = visibleShelves.length === 0 && continueWatching.length === 0
+  const firstKey = continueWatching[0]
+    ? catalogFocusKey(continueWatching[0])
+    : visibleShelves[0]?.items[0]
+      ? catalogFocusKey(visibleShelves[0].items[0])
+      : SEARCH_KEY
   const restoreExists =
     restoreKey != null &&
-    visibleShelves.some((shelf) => shelf.items.some((item) => catalogFocusKey(item) === restoreKey))
+    (continueWatching.some((item) => catalogFocusKey(item) === restoreKey) ||
+      visibleShelves.some((shelf) =>
+        shelf.items.some((item) => catalogFocusKey(item) === restoreKey),
+      ))
   const targetKey = restoreExists ? restoreKey : firstKey
 
   // Restore focus to the card that launched playback, else the first card.
@@ -57,10 +74,12 @@ export function HomeView({
   }, [targetKey])
 
   // The home shelves are a pure index grid: Up/Down switch rows, Left/Right
-  // move within a row. The top row is the standalone Search button.
+  // move within a row. The top row is the Search / Library / Simkl chips.
   const rows = [
-    [SEARCH_KEY],
+    [SEARCH_KEY, LIBRARY_KEY, SIMKL_KEY],
+    ...(continueWatching.length > 0 ? [continueWatching.map(catalogFocusKey)] : []),
     ...visibleShelves.map((shelf) => shelf.items.map(catalogFocusKey)),
+    ...(simklWatchlist.length > 0 ? [simklWatchlist.map(catalogFocusKey)] : []),
   ]
   useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
@@ -115,15 +134,26 @@ export function HomeView({
             <OfflineState onRetry={onRetry} />
           ) : loading && isEmpty ? (
             <>
+              <SkeletonShelf title="Continue Watching" />
               <SkeletonShelf title="Popular Movies" />
               <SkeletonShelf title="New Movies" />
-              <SkeletonShelf title="Popular Series" />
             </>
           ) : (
             <>
               <nav className="home__nav" aria-label="Navigation">
                 <SearchButton onSelect={onOpenSearch} />
+                <LibraryButton onSelect={onOpenLibrary} />
+                <SimklButton onSelect={onOpenSimkl} />
               </nav>
+              {continueWatching.length > 0 && (
+                <Shelf
+                  title="Continue Watching"
+                  items={continueWatching}
+                  initialFocusedKey={restoreKey}
+                  onFocusItem={onHeroChange}
+                  onSelect={onSelect}
+                />
+              )}
               {visibleShelves.map((shelf) => (
                 <Shelf
                   key={`${shelf.entry.media_type}/${shelf.entry.id}`}
@@ -134,6 +164,14 @@ export function HomeView({
                   onSelect={onSelect}
                 />
               ))}
+              {simklWatchlist.length > 0 && (
+                <Shelf
+                  title="Simkl Watchlist"
+                  items={simklWatchlist}
+                  onFocusItem={onHeroChange}
+                  onSelect={onSelect}
+                />
+              )}
             </>
           )}
         </div>
@@ -166,6 +204,48 @@ function SearchButton({ onSelect }: { onSelect: () => void }) {
         />
       </svg>
       Search
+    </button>
+  )
+}
+
+function LibraryButton({ onSelect }: { onSelect: () => void }) {
+  const { ref, focused } = useFocusable({
+    focusKey: LIBRARY_KEY,
+    onEnterPress: () => onSelect(),
+    accessibilityLabel: "Library",
+  })
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-focused={focused}
+      className="nav-chip tv-focusable"
+      aria-label="Library"
+      onClick={onSelect}
+    >
+      Library
+    </button>
+  )
+}
+
+function SimklButton({ onSelect }: { onSelect: () => void }) {
+  const { ref, focused } = useFocusable({
+    focusKey: SIMKL_KEY,
+    onEnterPress: () => onSelect(),
+    accessibilityLabel: "Simkl",
+  })
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-focused={focused}
+      className="nav-chip tv-focusable"
+      aria-label="Simkl"
+      onClick={onSelect}
+    >
+      Simkl
     </button>
   )
 }

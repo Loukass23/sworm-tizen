@@ -112,6 +112,39 @@ CREATE TABLE IF NOT EXISTS stream_cache (
     description TEXT,
     cached_at   INTEGER NOT NULL
 );
+
+-- Watch progress for *catalog* items (Cinemeta metas with no local
+-- `media_items` row). Keyed by the Stremio target id (`tt…` / `tt…:S:E`) so the
+-- same identity used for stream resolution keys resume state too.
+CREATE TABLE IF NOT EXISTS catalog_progress (
+    key           TEXT PRIMARY KEY,
+    imdb_id       TEXT NOT NULL,
+    media_type    TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    poster_url    TEXT,
+    backdrop_url  TEXT,
+    year          INTEGER,
+    season        INTEGER,
+    episode       INTEGER,
+    position_ms   INTEGER NOT NULL DEFAULT 0,
+    duration_ms   INTEGER,
+    completed     INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_progress_updated ON catalog_progress(updated_at);
+
+-- Favorites for catalog items (same string identity as `catalog_progress`).
+CREATE TABLE IF NOT EXISTS catalog_favorites (
+    key          TEXT PRIMARY KEY,
+    imdb_id      TEXT NOT NULL,
+    media_type   TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    poster_url   TEXT,
+    backdrop_url TEXT,
+    year         INTEGER,
+    created_at   INTEGER NOT NULL
+);
 "#;
 
 /// A single long-lived SQLite connection guarded by a tokio mutex.

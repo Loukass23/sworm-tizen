@@ -29,6 +29,7 @@ pub async fn harness() -> TestHarness {
         rescan_interval: Duration::from_secs(60),
         ffprobe: None,
         public_url: None,
+        simkl_client_id: None,
     });
 
     let state = AppState {

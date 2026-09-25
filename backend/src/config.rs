@@ -20,6 +20,8 @@ pub struct Config {
     /// Optional public base URL used when generating absolute URLs (Smart Hub
     /// preview `image_url`, etc.). Falls back to `http://localhost:8080`.
     pub public_url: Option<String>,
+    /// Simkl OAuth application client id. When absent, tracking is disabled.
+    pub simkl_client_id: Option<String>,
 }
 
 impl Config {
@@ -46,6 +48,9 @@ impl Config {
                 }
             }),
             public_url: std::env::var("SWORM_PUBLIC_URL")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
+            simkl_client_id: std::env::var("SIMKL_CLIENT_ID")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
         }

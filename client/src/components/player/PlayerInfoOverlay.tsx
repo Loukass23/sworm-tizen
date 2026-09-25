@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { FocusContext, setFocus, useFocusable } from "@/lib/navigation"
+import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
 import type { MediaDetail } from "@/lib/api"
 import { formatBytes, formatDuration } from "@/lib/theme"
 
@@ -37,6 +37,8 @@ export function PlayerInfoOverlay({ media, onClose }: PlayerInfoOverlayProps) {
   useEffect(() => {
     void setFocus("player-info-close")
   }, [])
+
+  useScopeLayout(INFO_FOCUS_KEY, { mode: "auto" })
 
   const stream = media.stream ?? null
   const resolution = stream?.resolution ?? media.resolution

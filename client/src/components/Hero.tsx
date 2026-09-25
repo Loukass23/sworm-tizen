@@ -77,11 +77,19 @@ export function Hero({ item }: HeroProps) {
     <div className="hero" aria-hidden="true">
       <div
         className="hero__layer"
-        style={{ ...layerStyle(layers.a, title), opacity: layers.frontA ? 1 : 0 }}
+        style={{
+          ...layerStyle(layers.a, title),
+          opacity: layers.frontA ? 1 : 0,
+          transform: layers.frontA ? "translate3d(0, 0, 0)" : "translate3d(0, 10px, 0)",
+        }}
       />
       <div
         className="hero__layer"
-        style={{ ...layerStyle(layers.b, title), opacity: layers.frontA ? 0 : 1 }}
+        style={{
+          ...layerStyle(layers.b, title),
+          opacity: layers.frontA ? 0 : 1,
+          transform: layers.frontA ? "translate3d(0, 10px, 0)" : "translate3d(0, 0, 0)",
+        }}
       />
       <div className="hero__dim" />
     </div>

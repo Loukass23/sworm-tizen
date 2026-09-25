@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { FocusContext, setFocus, useFocusable } from "@/lib/navigation"
+import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
 
 interface ExitDialogProps {
   onCancel: () => void
@@ -34,6 +34,8 @@ export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
   useEffect(() => {
     void setFocus("exit-cancel")
   }, [])
+
+  useScopeLayout(DIALOG_FOCUS_KEY, { mode: "row" })
 
   return (
     <FocusContext.Provider value={DIALOG_FOCUS_KEY}>

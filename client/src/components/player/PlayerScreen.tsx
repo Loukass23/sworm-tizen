@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { setFocus, useBackKey, useFocusable, useInfoKey } from "@/lib/navigation"
+import { setFocus, useBackKey, useFocusable, useInfoKey, useScopeLayout } from "@/lib/navigation"
 import { savePlaybackProgress, type MediaDetail } from "@/lib/api"
 import { formatDuration } from "@/lib/theme"
 import { MediaSurface, type AudioTrack, type MediaSurfaceHandle } from "./MediaSurface"
@@ -186,6 +186,9 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   useEffect(() => {
     void setFocus(error ? "player-retry" : "player-seek")
   }, [error, attempt])
+
+  // The transport controls are a single horizontal row.
+  useScopeLayout("root", { mode: "row" })
 
   return (
     <div className="player">

@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { setFocus, useFocusable } from "@/lib/navigation"
+import { setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
 
 interface ErrorFallbackProps {
   message: string
@@ -16,6 +16,8 @@ export function ErrorFallback({ message, onReload }: ErrorFallbackProps) {
   useEffect(() => {
     void setFocus("error-reload")
   }, [])
+
+  useScopeLayout("root", { mode: "auto" })
 
   return (
     <div className="error-screen" role="alert">

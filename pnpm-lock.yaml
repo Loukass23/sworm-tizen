@@ -10,9 +10,6 @@ importers:
 
   client:
     dependencies:
-      '@noriginmedia/norigin-spatial-navigation':
-        specifier: ^3.3.0
-        version: 3.3.0(react@19.3.0)
       react:
         specifier: ^19.2.0
         version: 19.3.0
@@ -383,17 +380,6 @@ packages:
     engines: {node: ^22.20 || ^24.12 || >=25}
     cpu: [x64]
     os: [linux]
-
-  '@noriginmedia/norigin-spatial-navigation-core@4.1.1':
-    resolution: {integrity: sha512-hKPYTbKOnpfzCl5F4x2+/+xSYWpTjP4M7INgFTLU7IZgaQy50t19nOmzQX8JEaroDNGtLLCseCzfmfyRbV7eAg==}
-
-  '@noriginmedia/norigin-spatial-navigation-react@3.3.0':
-    resolution: {integrity: sha512-YmiXFkczmfRTz6vmVmQoNhryi0j/09Ez77RPdCM2/VmXo7XcTVIYhrrQIqXkslLe2BzM2/k6ITqwTGhl2B/GTg==}
-    peerDependencies:
-      react: '>=16.8.0'
-
-  '@noriginmedia/norigin-spatial-navigation@3.3.0':
-    resolution: {integrity: sha512-8LfwMC3IRuDIntJpcNLEcf+nyXz9F52dCqnJBkLq1bypVibnAPE+uF3KReFFCHzH9VYZK7P0AWZvTtbx3vwjhQ==}
 
   '@rolldown/pluginutils@1.0.0-rc.3':
     resolution: {integrity: sha512-eybk3TjzzzV97Dlj5c+XrBFW57eTNhzod66y9HrBlzJ6NsCrWCp/2kaPS3K9wJmurBC0Tdw4yPjXKZqlznim3Q==}
@@ -1081,9 +1067,6 @@ packages:
     resolution: {integrity: sha512-iPZK6eYjbxRu3uB4/WZ3EsEIMJFMqAoopl3R+zuq0UjcAm/MO6KCweDgPfP3elTztoKP3KtnVHxTn2NHBSDVUw==}
     engines: {node: '>=10'}
 
-  lodash-es@4.18.1:
-    resolution: {integrity: sha512-J8xewKD/Gk22OZbhpOVSwcs60zhd95ESDwezOFuA3/099925PdHJ7OFHNTGtajL3AlZkykD32HykiMo+BIBI8A==}
-
   lodash.merge@4.6.2:
     resolution: {integrity: sha512-0KpjqXRVvrYyCsX1swR/XTK0va6VQkQM6MNo7PqW77ByjAhoARA8EfrP1N4+KlKj8YS0ZUCtRT/YUuhyYDujIQ==}
 
@@ -1597,23 +1580,6 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
-
-  '@noriginmedia/norigin-spatial-navigation-core@4.1.1':
-    dependencies:
-      lodash-es: 4.18.1
-
-  '@noriginmedia/norigin-spatial-navigation-react@3.3.0(react@19.3.0)':
-    dependencies:
-      '@noriginmedia/norigin-spatial-navigation-core': 4.1.1
-      lodash-es: 4.18.1
-      react: 19.3.0
-
-  '@noriginmedia/norigin-spatial-navigation@3.3.0(react@19.3.0)':
-    dependencies:
-      '@noriginmedia/norigin-spatial-navigation-core': 4.1.1
-      '@noriginmedia/norigin-spatial-navigation-react': 3.3.0(react@19.3.0)
-    transitivePeerDependencies:
-      - react
 
   '@rolldown/pluginutils@1.0.0-rc.3': {}
 
@@ -2249,8 +2215,6 @@ snapshots:
   locate-path@6.0.0:
     dependencies:
       p-locate: 5.0.0
-
-  lodash-es@4.18.1: {}
 
   lodash.merge@4.6.2: {}
 

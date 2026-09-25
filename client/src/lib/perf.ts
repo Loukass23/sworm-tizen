@@ -230,7 +230,37 @@ function perfEnabled(): boolean {
   } catch {
     // storage disabled
   }
+  if (import.meta.env.VITE_PERF === "1") return true
   return import.meta.env.DEV
+}
+
+/** On-screen readout so the harness is usable on-device without a debugger. */
+function mountPerfHud(): void {
+  if (typeof document === "undefined" || document.getElementById("sworm-perf-hud")) return
+  const hud = document.createElement("div")
+  hud.id = "sworm-perf-hud"
+  hud.style.cssText = [
+    "position:fixed",
+    "top:16px",
+    "right:16px",
+    "z-index:2147483647",
+    "padding:8px 12px",
+    "border-radius:8px",
+    "background:rgba(0,0,0,0.72)",
+    "color:#22d3ee",
+    "font:600 16px/1.4 ui-monospace,monospace",
+    "pointer-events:none",
+    "white-space:pre",
+  ].join(";")
+  document.body.appendChild(hud)
+  window.setInterval(() => {
+    const snapshot = perf.snapshot()
+    hud.textContent =
+      `FPS ${snapshot.fps.toFixed(1)}\n` +
+      `drop ${snapshot.totalDroppedFrames}\n` +
+      `hitch ${snapshot.totalLongFrames}\n` +
+      `worst ${snapshot.worstFrameMsOverall.toFixed(1)}ms`
+  }, 500)
 }
 
 /** Expose the API on `window` and start the monitor when enabled. */
@@ -242,5 +272,8 @@ export function initPerfMonitor(): void {
       history: () => perf.history(),
     }
   }
-  if (perfEnabled()) perf.start()
+  if (perfEnabled()) {
+    perf.start()
+    mountPerfHud()
+  }
 }

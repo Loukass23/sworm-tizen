@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { getCurrentFocusKey, setFocus, updateAllLayouts, useBackKey } from "@/lib/navigation"
+import { getCurrentFocusKey, setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
 import { Hero } from "./Hero"
 import { Shelf } from "./Shelf"
 import { SkeletonShelf } from "./SkeletonShelf"
@@ -49,14 +49,12 @@ export function HomeView({
     if (targetId != null) void setFocus(`card-${targetId}`)
   }, [targetId])
 
-  // Re-measure the spatial grid whenever a shelf hydrates. The "Continue
-  // Watching" row can mount after the static rows, and the navigation engine
-  // caches each focusable's coordinates — without this refresh, a later-mounted
-  // top row is invisible to vertical D-pad traversal (UP clamps on the row below).
-  useEffect(() => {
-    if (loading) return
-    void updateAllLayouts()
-  }, [loading, continueWatching, movies, series])
+  // The home shelves are a pure index grid: Up/Down switch rows, Left/Right
+  // move within a row. No coordinate measurement is ever performed.
+  const rows = [continueWatching, movies, series]
+    .filter((row) => row.length > 0)
+    .map((row) => row.map((item) => `card-${item.id}`))
+  useScopeLayout("root", rows.length > 0 && !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
   const focusFirst = useCallback(() => {
     if (firstId != null) void setFocus(`card-${firstId}`)

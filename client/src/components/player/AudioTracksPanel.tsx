@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { FocusContext, setFocus, useFocusable } from "@/lib/navigation"
+import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
 import type { AudioTrack } from "./MediaSurface"
 
 const AUDIO_FOCUS_KEY = "player-audio-panel"
@@ -34,6 +34,8 @@ export function AudioTracksPanel({
     focusKey: "player-audio-close",
     onEnterPress: onClose,
   })
+
+  useScopeLayout(AUDIO_FOCUS_KEY, { mode: "column" })
 
   // Focus the active track when known, otherwise the first available one.
   useEffect(() => {

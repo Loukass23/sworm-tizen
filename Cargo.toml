@@ -1,9 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["backend"]
-
-# Future isolated sidecars (uncomment as they land):
-# members = ["backend", "modules/scraper", "modules/metadata"]
+members = ["backend", "modules/rank-wasm"]
 
 [workspace.package]
 version = "0.1.0"

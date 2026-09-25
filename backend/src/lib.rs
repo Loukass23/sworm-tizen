@@ -14,6 +14,7 @@ use axum::Router;
 
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
 
 pub use config::Config;
 pub use db::Database;
@@ -45,5 +46,6 @@ pub fn app(state: AppState) -> Router {
     api::router()
         .fallback_service(serve_client)
         .layer(cors)
+        .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

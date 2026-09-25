@@ -474,6 +474,18 @@ body {
 
 .player__controls {
   display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.player__scrub-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.player__buttons {
+  display: flex;
   align-items: center;
   gap: 20px;
 }
@@ -783,4 +795,335 @@ body {
   display: flex;
   gap: 24px;
   margin-top: 16px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Home navigation row (Search entry point)
+ * ------------------------------------------------------------------ */
+.home__nav {
+  display: flex;
+  gap: 12px;
+  padding: 0 var(--shelf-pad) 4px;
+}
+
+.nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.nav-chip__icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Search screen (on-screen keyboard + result grid)
+ * ------------------------------------------------------------------ */
+.search {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 48px var(--shelf-pad) 40px;
+  background:
+    radial-gradient(1200px 600px at 15% -10%, rgba(34, 211, 238, 0.12), transparent 60%),
+    #0a0a0a;
+}
+
+.search__header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.search__heading {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.search__field {
+  display: flex;
+  align-items: center;
+  min-height: 68px;
+  padding: 0 24px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.search__query {
+  font-size: 30px;
+  font-weight: 600;
+}
+
+.search__caret {
+  width: 3px;
+  height: 34px;
+  margin-left: 6px;
+  background: var(--accent);
+  animation: caret-blink 1.05s step-end infinite;
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.search__body {
+  flex: 1;
+  overflow-y: auto;
+  margin-top: 28px;
+}
+
+.keyboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.keyboard__row {
+  display: flex;
+  gap: 12px;
+}
+
+.kb-key {
+  min-width: 64px;
+  height: 56px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.kb-key--accent {
+  background: rgba(34, 211, 238, 0.18);
+  border-color: var(--accent);
+}
+
+.search__results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 32px;
+}
+
+.search__grid {
+  display: flex;
+  gap: 20px;
+}
+
+.search__status {
+  margin: 0;
+  font-size: 22px;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------ *
+ * Series detail (season chips + episode grid)
+ * ------------------------------------------------------------------ */
+.detail {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.detail__backdrop {
+  position: absolute;
+  inset: 0;
+  background-position: center 20%;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.detail__dim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 10, 10, 0.6) 0%,
+    rgba(10, 10, 10, 0.92) 70%
+  );
+}
+
+.detail__content {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow-y: auto;
+  padding: 64px var(--shelf-pad) 48px;
+}
+
+.detail__title {
+  margin: 0 0 16px;
+  font-size: 54px;
+  font-weight: 700;
+}
+
+.detail__badges {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.detail__overview {
+  max-width: 62vw;
+  margin: 20px 0 0;
+  font-size: 20px;
+  line-height: 1.5;
+  color: #d4d4d4;
+}
+
+.detail__status {
+  margin-top: 28px;
+  font-size: 20px;
+  color: var(--text-muted);
+}
+
+.detail__seasons {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 32px;
+}
+
+.season-chip {
+  padding: 12px 22px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.season-chip[data-active="true"] {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: var(--accent);
+}
+
+.detail__episodes {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.detail__episode-row {
+  display: flex;
+  gap: 16px;
+}
+
+.episode-card {
+  width: 280px;
+  flex: 0 0 auto;
+}
+
+.episode-card__thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.episode-card__thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.episode-card__play {
+  width: 44px;
+  height: 44px;
+  color: rgba(255, 255, 255, 0.9);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+  z-index: 2;
+}
+
+.episode-card[data-focused="true"] .episode-card__play {
+  opacity: 1;
+}
+
+.episode-card__label {
+  margin-top: 10px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detail__resolving {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: rgba(0, 0, 0, 0.75);
+  font-size: 24px;
+}
+
+.detail__error {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  padding: 24px var(--shelf-pad);
+  background: rgba(127, 29, 29, 0.9);
+  font-size: 20px;
+}
+
+/* Full-screen movie-resolution overlay. */
+.resolving {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 0 var(--shelf-pad);
+  text-align: center;
+  background: rgba(0, 0, 0, 0.82);
+}
+
+.resolving__title {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.resolving__hint {
+  margin: 0;
+  font-size: 20px;
+  color: var(--text-muted);
+}
+
+.resolving--error {
+  gap: 28px;
 }

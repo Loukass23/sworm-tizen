@@ -1,0 +1,9 @@
+[package]
+name = "sworm-rank-wasm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Client-side release-metadata ranker compiled to WebAssembly (spike)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

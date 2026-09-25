@@ -21,6 +21,11 @@ dist/
 logs/
 *.log
 
+# Local SQLite database (runtime state, never committed)
+*.db
+*.db-shm
+*.db-wal
+
 # Editor / OS
 .DS_Store
 Thumbs.db

@@ -8,21 +8,22 @@ import {
   type CSSProperties,
 } from "react"
 import { FocusableCard } from "./FocusableCard"
-import type { MediaSummary } from "@/lib/api"
+import type { CatalogItem } from "@/lib/api"
+import { catalogFocusKey } from "@/lib/keys"
 import { CARD_GAP, CARD_STEP, CARD_WIDTH, computePanLayout } from "@/lib/layout"
 import { useRafCallback } from "@/lib/raf"
 
 interface ShelfProps {
   title: string
-  items: MediaSummary[]
-  /** Item id to restore focus to on mount (e.g. the card that launched playback). */
-  initialFocusedId?: number | null
-  onFocusItem: (item: MediaSummary) => void
-  onSelect: (item: MediaSummary) => void
+  items: CatalogItem[]
+  /** Focus key to restore focus to on mount (e.g. the card that launched playback). */
+  initialFocusedKey?: string | null
+  onFocusItem: (item: CatalogItem) => void
+  onSelect: (item: CatalogItem) => void
 }
 
 /**
- * A horizontal carousel of cards.
+ * A horizontal carousel of catalog cards.
  *
  * Performance contract (Phase 1 — Kroma):
  *  * The row track is moved with a single `translate3d` — never `scrollLeft`.
@@ -33,23 +34,22 @@ interface ShelfProps {
  *    the item id, so window shifts never change a card's identity.
  *
  * Focus memory (Phase 4): `focusedIndex` lives in this component, so moving
- * focus vertically between rows preserves each row's horizontal position. The
- * index is seeded from `initialFocusedId` when returning from the player.
+ * focus vertically between rows preserves each row's horizontal position.
  *
  * Memoized so a Hero backdrop update never re-renders the catalogue.
  */
 export const Shelf = memo(function Shelf({
   title,
   items,
-  initialFocusedId,
+  initialFocusedKey,
   onFocusItem,
   onSelect,
 }: ShelfProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const [focusedIndex, setFocusedIndex] = useState(() => {
-    if (initialFocusedId == null) return 0
-    const index = items.findIndex((item) => item.id === initialFocusedId)
+    if (!initialFocusedKey) return 0
+    const index = items.findIndex((item) => catalogFocusKey(item) === initialFocusedKey)
     return index >= 0 ? index : 0
   })
   const [viewportWidth, setViewportWidth] = useState(0)
@@ -72,7 +72,7 @@ export const Shelf = memo(function Shelf({
 
   // Stable handler keeps `FocusableCard` memoization intact on focus churn.
   const handleFocus = useCallback(
-    (item: MediaSummary, index: number) => {
+    (item: CatalogItem, index: number) => {
       setFocusedIndex(index)
       onFocusItem(item)
     },
@@ -104,17 +104,13 @@ export const Shelf = memo(function Shelf({
   } as CSSProperties
 
   return (
-    <section
-      className="shelf"
-      style={shelfStyle}
-      aria-label={title}
-    >
+    <section className="shelf" style={shelfStyle} aria-label={title}>
       <h2 className="shelf__title">{title}</h2>
       <div ref={rowRef} className="shelf__row">
         <div ref={trackRef} className="shelf__track">
           {windowItems.map((item, i) => (
             <FocusableCard
-              key={item.id}
+              key={item.imdb_id}
               item={item}
               index={start + i}
               isFirst={start + i === 0}

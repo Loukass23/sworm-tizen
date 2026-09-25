@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react"
-import type { MediaSummary } from "@/lib/api"
+import type { CatalogItem } from "@/lib/api"
 import { heroGradient } from "@/lib/theme"
 import { useDebouncedValue } from "@/lib/useDebouncedValue"
 
 interface HeroProps {
-  item: MediaSummary | null
+  item: CatalogItem | null
 }
 
 /** How long the focused item must be stable before the backdrop swaps. */
@@ -34,12 +34,12 @@ interface Layers {
  */
 export function Hero({ item }: HeroProps) {
   const debounced = useDebouncedValue(item, HERO_DEBOUNCE_MS)
-  const key = debounced?.id ?? null
+  const key = debounced?.imdb_id ?? null
   const url = debounced?.backdrop_url ?? null
-  const title = debounced?.title ?? "Sworm"
+  const title = debounced?.name ?? "Sworm"
 
   const [layers, setLayers] = useState<Layers>(() => ({ a: url, b: null, frontA: true }))
-  const lastKeyRef = useRef<number | null>(key)
+  const lastKeyRef = useRef<string | null>(key)
 
   useEffect(() => {
     if (lastKeyRef.current === key) return

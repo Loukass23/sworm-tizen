@@ -1,21 +1,19 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
-import type { MediaDetail } from "@/lib/api"
-import { formatBytes, formatDuration } from "@/lib/theme"
+import type { Playable } from "@/lib/api"
+import { releaseScore } from "@/lib/streamScore"
+import { formatBytes } from "@/lib/theme"
 
 const INFO_FOCUS_KEY = "player-info"
 
 interface PlayerInfoOverlayProps {
-  media: MediaDetail
+  media: Playable
   onClose: () => void
 }
 
 /**
- * Stream diagnostics overlay (codec, resolution, size, source).
- *
- * Local files carry their metadata in the top-level `MediaDetail` fields;
- * remotely-resolved streams additionally expose a parsed `stream` object. Both
- * are merged here so the panel works for either source.
+ * Stream diagnostics overlay (codec, resolution, size, source), derived from the
+ * resolved stream's release metadata.
  *
  * Trapped in a `FocusContext` boundary (like `ExitDialog`) so D-pad focus stays
  * on the close action while the overlay is shown.
@@ -41,19 +39,33 @@ export function PlayerInfoOverlay({ media, onClose }: PlayerInfoOverlayProps) {
   useScopeLayout(INFO_FOCUS_KEY, { mode: "auto" })
 
   const stream = media.stream ?? null
-  const resolution = stream?.resolution ?? media.resolution
-  const sizeBytes = stream?.size_bytes ?? (media.size_bytes > 0 ? media.size_bytes : null)
-  const source = stream ? (stream.via ?? "Remote") : "Local"
-  const duration = formatDuration(media.duration_ms)
+  const sizeBytes = stream?.size_bytes ?? null
+  const source = stream?.via ?? "Remote"
+
+  // Recomputed on-device by the WASM ranker (spike): 0 means the release is
+  // rejected, otherwise higher is better for this TV.
+  const [compat, setCompat] = useState<number | null>(null)
+  const releaseText = stream?.description ?? stream?.name ?? ""
+  useEffect(() => {
+    if (!releaseText) return
+    let cancelled = false
+    releaseScore(releaseText).then((score) => {
+      if (!cancelled) setCompat(score)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [releaseText])
+  const compatLabel =
+    !releaseText ? null : compat == null ? null : compat === 0 ? "Incompatible" : `${compat} pts`
 
   const rows: Array<[string, string | null | undefined]> = [
     ["Source", source],
     ["Quality", stream?.quality],
-    ["Resolution", resolution],
+    ["Resolution", stream?.resolution],
     ["Codec", stream?.codec],
     ["Size", formatBytes(sizeBytes)],
-    ["Duration", duration],
-    ["Container", media.mime_type],
+    ["Compatibility", compatLabel],
   ]
 
   return (

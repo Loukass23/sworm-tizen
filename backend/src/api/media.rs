@@ -306,7 +306,7 @@ async fn resolve_remote(
 /// Derive the player's info-overlay diagnostics from a resolved stream's
 /// release metadata (Torrentio/TorBox carry codec/size/quality in the name and
 /// description).
-fn stream_meta(stream: &ResolvedStream) -> StreamMeta {
+pub(crate) fn stream_meta(stream: &ResolvedStream) -> StreamMeta {
     let text = format!(
         "{} {} {}",
         stream.name.as_deref().unwrap_or(""),

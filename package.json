@@ -13,6 +13,7 @@
     "dev:server": "cargo run --manifest-path backend/Cargo.toml",
     "build:server": "cargo build --release --manifest-path backend/Cargo.toml",
     "build:tizen": "pnpm --filter sworm-client build:tizen",
+    "build:wasm": "node client/scripts/build-wasm.mjs",
     "package:wgt": "pnpm --filter sworm-client package:wgt",
     "package:zip": "pnpm --filter sworm-client package:zip"
   }

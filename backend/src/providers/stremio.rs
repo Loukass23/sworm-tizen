@@ -59,6 +59,13 @@ impl StremioAddon {
         parse_meta_list(&json)
     }
 
+    /// Fetch a catalog's items by id (e.g. Cinemeta `movie/top`).
+    pub async fn catalog(&self, media_type: &str, catalog_id: &str) -> ProviderResult<Vec<Meta>> {
+        let url = format!("{}/catalog/{}/{}.json", self.base_url, media_type, catalog_id);
+        let json = self.transport.get_json(&url, None).await?;
+        parse_meta_list(&json)
+    }
+
     /// Fetch the full meta object for an id, which carries `poster`/`background`.
     pub async fn meta(&self, media_type: &str, id: &str) -> ProviderResult<Meta> {
         let url = format!("{}/meta/{}/{}.json", self.base_url, media_type, id);
@@ -164,7 +171,8 @@ fn guess_quality(name: &str) -> Option<String> {
 // Meta resource (artwork)
 // ---------------------------------------------------------------------------
 
-/// The subset of a Stremio meta object this app cares about: artwork.
+/// The subset of a Stremio meta object this app cares about: artwork, catalog
+/// fields, and (for series) the episode list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Meta {
     pub id: String,
@@ -173,6 +181,9 @@ pub struct Meta {
     pub poster: Option<String>,
     pub background: Option<String>,
     pub release_info: Option<String>,
+    pub description: Option<String>,
+    pub year: Option<i64>,
+    pub videos: Vec<MetaVideo>,
 }
 
 impl Meta {
@@ -181,6 +192,18 @@ impl Meta {
     pub fn artwork(&self) -> (Option<String>, Option<String>) {
         (self.poster.clone(), self.background.clone())
     }
+}
+
+/// A single series episode carried in a meta object's `videos` array. The `id`
+/// is the Stremio episode target (`tt…:S:E`) understood by stream addons.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetaVideo {
+    pub id: String,
+    pub title: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub thumbnail: Option<String>,
+    pub overview: Option<String>,
 }
 
 /// Find the first catalog id for `media_type` that advertises a `search` extra.
@@ -254,6 +277,23 @@ fn parse_meta_object(value: &Value, default_type: &str) -> Option<Meta> {
         .get("releaseInfo")
         .and_then(|v| v.as_str())
         .map(str::to_owned);
+    // `releaseInfo` is the canonical year field ("2026"); the `year` field is a
+    // fallback and may be a range ("2008-2013"), so only a leading 4-digit run
+    // is accepted.
+    let year = release_info
+        .as_deref()
+        .and_then(leading_year)
+        .or_else(|| value.get("year").and_then(|v| v.as_str()).and_then(leading_year));
+    let description = value
+        .get("description")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let videos = value
+        .get("videos")
+        .and_then(|v| v.as_array())
+        .map(|videos| videos.iter().filter_map(parse_video).collect())
+        .unwrap_or_default();
 
     Some(Meta {
         id,
@@ -262,7 +302,51 @@ fn parse_meta_object(value: &Value, default_type: &str) -> Option<Meta> {
         poster,
         background,
         release_info,
+        description,
+        year,
+        videos,
     })
+}
+
+/// Parse one entry of a meta object's `videos` array (a series episode).
+fn parse_video(value: &Value) -> Option<MetaVideo> {
+    let id = value.get("id").and_then(|v| v.as_str())?.to_owned();
+    let title = value
+        .get("name")
+        .and_then(|v| v.as_str())
+        .or_else(|| value.get("title").and_then(|v| v.as_str()))
+        .unwrap_or(&id)
+        .to_owned();
+    let season = value.get("season").and_then(|v| v.as_i64());
+    let episode = value
+        .get("episode")
+        .and_then(|v| v.as_i64())
+        .or_else(|| value.get("number").and_then(|v| v.as_i64()));
+    let thumbnail = value
+        .get("thumbnail")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let overview = value
+        .get("overview")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    Some(MetaVideo {
+        id,
+        title,
+        season,
+        episode,
+        thumbnail,
+        overview,
+    })
+}
+
+/// Extract a leading 4-digit year from a release-info string, if present.
+fn leading_year(info: &str) -> Option<i64> {
+    let digits: String = info.chars().take_while(char::is_ascii_digit).collect();
+    (digits.len() == 4).then(|| digits.parse::<i64>().ok()).flatten()
 }
 
 /// Pick the catalog result that best matches a library title (and year, when
@@ -297,9 +381,7 @@ pub fn best_match<'a>(metas: &'a [Meta], title: &str, year: Option<i64>) -> Opti
 }
 
 fn meta_year(meta: &Meta) -> Option<i64> {
-    let info = meta.release_info.as_deref()?;
-    let digits: String = info.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse::<i64>().ok()
+    meta.year
 }
 
 pub fn normalize_title(title: &str) -> String {
@@ -430,14 +512,14 @@ mod tests {
     #[test]
     fn best_match_prefers_exact_then_year() {
         let metas = vec![
-            Meta { id: "1".into(), meta_type: "movie".into(), name: "The Matrix Reloaded".into(), poster: None, background: None, release_info: Some("2003".into()) },
-            Meta { id: "2".into(), meta_type: "movie".into(), name: "The Matrix".into(), poster: None, background: None, release_info: Some("1999".into()) },
+            Meta { id: "1".into(), meta_type: "movie".into(), name: "The Matrix Reloaded".into(), poster: None, background: None, release_info: Some("2003".into()), description: None, year: Some(2003), videos: vec![] },
+            Meta { id: "2".into(), meta_type: "movie".into(), name: "The Matrix".into(), poster: None, background: None, release_info: Some("1999".into()), description: None, year: Some(1999), videos: vec![] },
         ];
         assert_eq!(best_match(&metas, "The Matrix", None).unwrap().id, "2");
         assert_eq!(best_match(&metas, "the  matrix", Some(1999)).unwrap().id, "2");
 
         let only = vec![
-            Meta { id: "a".into(), meta_type: "movie".into(), name: "Something Else".into(), poster: None, background: None, release_info: Some("2001".into()) },
+            Meta { id: "a".into(), meta_type: "movie".into(), name: "Something Else".into(), poster: None, background: None, release_info: Some("2001".into()), description: None, year: Some(2001), videos: vec![] },
         ];
         assert_eq!(best_match(&only, "Unmatched", None).unwrap().id, "a");
         assert!(best_match(&[], "Anything", None).is_none());
@@ -447,5 +529,49 @@ mod tests {
     fn query_encoding_matches_url_rules() {
         assert_eq!(encode_query("the matrix"), "the%20matrix");
         assert_eq!(encode_query("Amélie"), "Am%C3%A9lie");
+    }
+
+    #[test]
+    fn parses_catalog_meta_with_year_and_description() {
+        let json = json!({
+            "metas": [
+                { "id": "tt27165187", "type": "movie", "name": "The End of Oak Street",
+                  "releaseInfo": "2026", "poster": "https://img/p.jpg",
+                  "background": "https://img/b.jpg", "description": "A cosmic event." }
+            ]
+        });
+        let metas = parse_meta_list(&json).unwrap();
+        assert_eq!(metas[0].year, Some(2026));
+        assert_eq!(metas[0].description.as_deref(), Some("A cosmic event."));
+        assert_eq!(metas[0].background.as_deref(), Some("https://img/b.jpg"));
+    }
+
+    #[test]
+    fn parses_series_episodes_from_videos() {
+        let json = json!({
+            "meta": {
+                "id": "tt0903747", "type": "series", "name": "Breaking Bad", "year": "2008-2013",
+                "videos": [
+                    { "id": "tt0903747:1:1", "name": "Pilot", "season": 1, "number": 1,
+                      "thumbnail": "https://ep/1.jpg", "overview": "Starts here." },
+                    { "id": "tt0903747:1:2", "name": "Cat's in the Bag", "season": 1, "episode": 2 }
+                ]
+            }
+        });
+        let meta = parse_meta_response(&json, "series").unwrap();
+        assert_eq!(meta.year, Some(2008));
+        assert_eq!(meta.videos.len(), 2);
+        assert_eq!(meta.videos[0].id, "tt0903747:1:1");
+        assert_eq!(meta.videos[0].episode, Some(1));
+        assert_eq!(meta.videos[0].title, "Pilot");
+        assert_eq!(meta.videos[1].episode, Some(2));
+    }
+
+    #[test]
+    fn leading_year_requires_four_digits() {
+        assert_eq!(leading_year("2026"), Some(2026));
+        assert_eq!(leading_year("2008-2013"), Some(2008));
+        assert_eq!(leading_year("N/A"), None);
+        assert_eq!(leading_year("99"), None);
     }
 }

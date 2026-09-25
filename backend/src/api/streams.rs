@@ -62,7 +62,7 @@ pub async fn resolve(
 /// Map a provider failure onto an HTTP response. A torrent that is not ready in
 /// time becomes `504 Gateway Timeout` (the caller may retry); everything else
 /// upstream becomes `502 Bad Gateway`.
-fn map_provider_error(error: ProviderError) -> AppError {
+pub(crate) fn map_provider_error(error: ProviderError) -> AppError {
     match error {
         ProviderError::Unavailable(message) => AppError::GatewayTimeout(message),
         ProviderError::NotFound => AppError::NotFound,

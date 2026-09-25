@@ -1,4 +1,5 @@
 mod anime;
+mod catalog;
 mod favorites;
 mod library;
 mod media;
@@ -9,13 +10,20 @@ mod stream;
 mod streams;
 mod tizen;
 
+use axum::extract::Query;
 use axum::routing::{get, post};
 use axum::Router;
+use serde::Deserialize;
 
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/catalogs", get(catalog::list))
+        .route("/api/v1/catalog/search", get(catalog::search))
+        .route("/api/v1/catalog/stream", post(catalog::stream))
+        .route("/api/v1/catalog/{media_type}/{id}", get(catalog::catalog))
+        .route("/api/v1/catalog/{media_type}/{id}/meta", get(catalog::detail))
         .route("/api/v1/library", get(library::list))
         .route("/api/v1/media/{id}", get(media::detail))
         .route("/api/v1/media/{id}/poster", get(poster::poster))
@@ -30,10 +38,23 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/anime/search", get(anime::search))
         .route("/api/v1/anime/{id}", get(anime::details))
         .route("/api/v1/tizen/preview.json", get(tizen::preview))
+        .route("/api/v1/clientlog", get(clientlog))
         .route("/media/{*path}", get(stream::stream))
         .route("/health", get(health))
 }
 
 async fn health() -> &'static str {
+    "ok"
+}
+
+#[derive(Deserialize)]
+struct ClientLogQuery {
+    msg: Option<String>,
+}
+
+/// Receives a client-side error beacon (the TV has no readable console here) and
+/// logs it at ERROR so it surfaces in the backend log.
+async fn clientlog(Query(query): Query<ClientLogQuery>) -> &'static str {
+    tracing::error!(target: "client", "{}", query.msg.unwrap_or_default());
     "ok"
 }

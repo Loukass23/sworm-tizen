@@ -1,71 +1,79 @@
-import { useCallback, useEffect, useState } from "react"
-import { getCurrentFocusKey, setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
+import { useEffect, useState } from "react"
+import { getCurrentFocusKey, setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
 import { Hero } from "./Hero"
 import { Shelf } from "./Shelf"
+import { catalogFocusKey } from "@/lib/keys"
 import { SkeletonShelf } from "./SkeletonShelf"
 import { OfflineState } from "./OfflineState"
 import { ExitDialog } from "./ExitDialog"
-import type { MediaSummary } from "@/lib/api"
-import { formatDuration } from "@/lib/theme"
+import type { CatalogEntry, CatalogItem } from "@/lib/api"
 
 interface HomeViewProps {
-  continueWatching: MediaSummary[]
-  movies: MediaSummary[]
-  series: MediaSummary[]
-  hero: MediaSummary | null
+  catalogs: CatalogEntry[]
+  /** Catalog items keyed by `${media_type}/${catalog_id}`. */
+  shelves: Record<string, CatalogItem[]>
+  hero: CatalogItem | null
   loading: boolean
   loadError: boolean
-  restoreId: number | null
-  onHeroChange: (item: MediaSummary) => void
-  onSelect: (item: MediaSummary) => void
+  restoreKey: string | null
+  onHeroChange: (item: CatalogItem) => void
+  onSelect: (item: CatalogItem) => void
   onRetry: () => void
+  onOpenSearch: () => void
 }
 
+const SEARCH_KEY = "nav-search"
+
 export function HomeView({
-  continueWatching,
-  movies,
-  series,
+  catalogs,
+  shelves,
   hero,
   loading,
   loadError,
-  restoreId,
+  restoreKey,
   onHeroChange,
   onSelect,
   onRetry,
+  onOpenSearch,
 }: HomeViewProps) {
   const [showExit, setShowExit] = useState(false)
 
-  const isEmpty = continueWatching.length === 0 && movies.length === 0 && series.length === 0
-  const firstId = continueWatching[0]?.id ?? movies[0]?.id ?? series[0]?.id
+  const visibleShelves = catalogs
+    .map((entry) => ({ entry, items: shelves[`${entry.media_type}/${entry.id}`] ?? [] }))
+    .filter((shelf) => shelf.items.length > 0)
+
+  const isEmpty = visibleShelves.length === 0
+  const firstKey = visibleShelves[0]?.items[0]
+    ? catalogFocusKey(visibleShelves[0].items[0])
+    : SEARCH_KEY
   const restoreExists =
-    restoreId != null &&
-    (continueWatching.some((item) => item.id === restoreId) ||
-      movies.some((item) => item.id === restoreId) ||
-      series.some((item) => item.id === restoreId))
-  const targetId = restoreExists ? restoreId : firstId
+    restoreKey != null &&
+    visibleShelves.some((shelf) => shelf.items.some((item) => catalogFocusKey(item) === restoreKey))
+  const targetKey = restoreExists ? restoreKey : firstKey
 
   // Restore focus to the card that launched playback, else the first card.
   useEffect(() => {
-    if (targetId != null) void setFocus(`card-${targetId}`)
-  }, [targetId])
+    if (targetKey) void setFocus(targetKey)
+  }, [targetKey])
 
   // The home shelves are a pure index grid: Up/Down switch rows, Left/Right
-  // move within a row. No coordinate measurement is ever performed.
-  const rows = [continueWatching, movies, series]
-    .filter((row) => row.length > 0)
-    .map((row) => row.map((item) => `card-${item.id}`))
-  useScopeLayout("root", rows.length > 0 && !loadError ? { mode: "grid", rows } : { mode: "auto" })
+  // move within a row. The top row is the standalone Search button.
+  const rows = [
+    [SEARCH_KEY],
+    ...visibleShelves.map((shelf) => shelf.items.map(catalogFocusKey)),
+  ]
+  useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
-  const focusFirst = useCallback(() => {
-    if (firstId != null) void setFocus(`card-${firstId}`)
-  }, [firstId])
+  const focusFirst = () => {
+    void setFocus(firstKey)
+  }
 
-  const cancelExit = useCallback(() => {
+  const cancelExit = () => {
     setShowExit(false)
     focusFirst()
-  }, [focusFirst])
+  }
 
-  const confirmExit = useCallback(() => {
+  const confirmExit = () => {
     const app = window.tizen?.application?.getCurrentApplication?.()
     if (app?.exit) {
       try {
@@ -76,9 +84,9 @@ export function HomeView({
       }
     }
     setShowExit(false)
-  }, [])
+  }
 
-  // Back key: close dialog → retry when offline → jump to top shelf → confirm exit.
+  // Back key: close dialog → retry when offline → jump to top row → confirm exit.
   useBackKey(() => {
     if (showExit) {
       setShowExit(false)
@@ -90,8 +98,8 @@ export function HomeView({
       return
     }
     const current = getCurrentFocusKey()
-    if (firstId != null && current !== `card-${firstId}`) {
-      void setFocus(`card-${firstId}`)
+    if (current !== firstKey) {
+      void setFocus(firstKey)
     } else {
       setShowExit(true)
     }
@@ -107,39 +115,25 @@ export function HomeView({
             <OfflineState onRetry={onRetry} />
           ) : loading && isEmpty ? (
             <>
-              <SkeletonShelf title="Continue Watching" />
-              <SkeletonShelf title="Movies" />
-              <SkeletonShelf title="Series" />
+              <SkeletonShelf title="Popular Movies" />
+              <SkeletonShelf title="New Movies" />
+              <SkeletonShelf title="Popular Series" />
             </>
           ) : (
             <>
-              {continueWatching.length > 0 && (
+              <nav className="home__nav" aria-label="Navigation">
+                <SearchButton onSelect={onOpenSearch} />
+              </nav>
+              {visibleShelves.map((shelf) => (
                 <Shelf
-                  title="Continue Watching"
-                  items={continueWatching}
-                  initialFocusedId={restoreId}
+                  key={`${shelf.entry.media_type}/${shelf.entry.id}`}
+                  title={shelf.entry.name}
+                  items={shelf.items}
+                  initialFocusedKey={restoreKey}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}
                 />
-              )}
-              {movies.length > 0 && (
-                <Shelf
-                  title="Movies"
-                  items={movies}
-                  initialFocusedId={restoreId}
-                  onFocusItem={onHeroChange}
-                  onSelect={onSelect}
-                />
-              )}
-              {series.length > 0 && (
-                <Shelf
-                  title="Series"
-                  items={series}
-                  initialFocusedId={restoreId}
-                  onFocusItem={onHeroChange}
-                  onSelect={onSelect}
-                />
-              )}
+              ))}
             </>
           )}
         </div>
@@ -149,20 +143,44 @@ export function HomeView({
   )
 }
 
-function Spotlight({ item }: { item: MediaSummary | null }) {
+function SearchButton({ onSelect }: { onSelect: () => void }) {
+  const { ref, focused } = useFocusable({
+    focusKey: SEARCH_KEY,
+    onEnterPress: () => onSelect(),
+    accessibilityLabel: "Search",
+  })
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-focused={focused}
+      className="nav-chip tv-focusable"
+      aria-label="Search"
+      onClick={onSelect}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true" className="nav-chip__icon">
+        <path
+          d="M10 2a8 8 0 105.29 14l5.35 5.35 1.41-1.41L16.7 14.6A8 8 0 0010 2zm0 2a6 6 0 110 12 6 6 0 010-12z"
+          fill="currentColor"
+        />
+      </svg>
+      Search
+    </button>
+  )
+}
+
+function Spotlight({ item }: { item: CatalogItem | null }) {
   return (
     <div className="spotlight">
       {item ? (
-        <div key={item.id} className="spotlight__meta">
-          <h1 className="spotlight__title">{item.title}</h1>
+        <div key={item.imdb_id} className="spotlight__meta">
+          <h1 className="spotlight__title">{item.name}</h1>
           <div className="spotlight__badges">
-            {item.kind === "episode" && item.series_title && (
-              <span className="badge">{item.series_title}</span>
-            )}
             {item.year != null && <span className="badge">{item.year}</span>}
-            {item.resolution && <span className="badge">{item.resolution}</span>}
-            {item.duration_ms != null && <span className="badge">{formatDuration(item.duration_ms)}</span>}
+            <span className="badge">{item.media_type === "series" ? "Series" : "Movie"}</span>
           </div>
+          {item.description && <p className="spotlight__subtitle">{item.description}</p>}
         </div>
       ) : (
         <div className="spotlight__meta">

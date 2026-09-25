@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react"
+import { reportClientError } from "@/lib/reportError"
 import { ErrorFallback } from "./ErrorFallback"
 
 interface ErrorBoundaryProps {
@@ -22,6 +23,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error("Unhandled UI error", error, info.componentStack)
+    reportClientError("boundary", `${error.message} :: ${info.componentStack ?? ""}`)
   }
 
   private reload = (): void => {

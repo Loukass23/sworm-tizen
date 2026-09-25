@@ -4,6 +4,7 @@ import "./index.css"
 import "./lib/navigation"
 import { initTizenDeepLink } from "@/services/tizenDeepLink"
 import { initPerfMonitor } from "@/lib/perf"
+import { reportClientError } from "@/lib/reportError"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { AvPlayOutlet } from "@/components/player/AvPlayOutlet"
 import App from "@/App.tsx"
@@ -22,9 +23,14 @@ initPerfMonitor()
 // Surface (but never crash on) stray async/runtime failures.
 window.addEventListener("unhandledrejection", (event) => {
   console.error("Unhandled promise rejection", event.reason)
+  reportClientError("unhandledrejection", event.reason)
 })
 window.addEventListener("error", (event) => {
   console.error("Unhandled error", event.error ?? event.message)
+  reportClientError(
+    "error",
+    `${event.message} @ ${event.filename}:${event.lineno}:${event.colno}`,
+  )
 })
 
 createRoot(container).render(

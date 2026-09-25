@@ -143,12 +143,123 @@ async function requestWithRetry<T>(url: string, attempts = RETRY_ATTEMPTS): Prom
   throw lastError
 }
 
+/** POST a JSON body. Resolution is stateful/expensive, so it is not retried. */
+async function requestPost<T>(url: string, body: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, url)
+  }
+  if (!response.ok) throw new ApiError(response.status, url)
+  return (await response.json()) as T
+}
+
 export function fetchLibrary(params: LibraryQuery): Promise<LibraryPage> {
   return requestWithRetry<LibraryPage>(`${BASE_URL}/api/v1/library${buildQuery(params)}`)
 }
 
 export function fetchMediaDetail(id: number): Promise<MediaDetail> {
   return requestWithRetry<MediaDetail>(`${BASE_URL}/api/v1/media/${id}`)
+}
+
+// ---------------------------------------------------------------------------
+// Catalog (Cinemeta-backed discovery)
+// ---------------------------------------------------------------------------
+
+/** One dashboard shelf definition. */
+export interface CatalogEntry {
+  id: string
+  name: string
+  media_type: "movie" | "series"
+}
+
+/** A remote catalog/search result. Identified by IMDb id, not a local row. */
+export interface CatalogItem {
+  imdb_id: string
+  media_type: "movie" | "series"
+  name: string
+  year: number | null
+  poster_url: string | null
+  backdrop_url: string | null
+  description: string | null
+}
+
+/** A single episode in a series' meta. `id` is the stream target (`tt…:S:E`). */
+export interface CatalogEpisode {
+  id: string
+  title: string
+  season: number | null
+  episode: number | null
+  thumbnail: string | null
+  overview: string | null
+}
+
+export interface CatalogDetail extends CatalogItem {
+  episodes: CatalogEpisode[]
+}
+
+/**
+ * A resolved item handed to the player. Catalog items carry no numeric library
+ * id, so `media_id` is null and progress is not persisted for them.
+ */
+export interface Playable {
+  /** Stable identity: `tt…` (movie) or `tt…:S:E` (episode). */
+  key: string
+  title: string
+  stream_url: string
+  stream: StreamMeta | null
+  poster_url: string | null
+  backdrop_url: string | null
+  media_id: number | null
+  resume: Progress | null
+}
+
+export async function fetchCatalogs(): Promise<CatalogEntry[]> {
+  const page = await requestWithRetry<{ catalogs: CatalogEntry[] }>(`${BASE_URL}/api/v1/catalogs`)
+  return page.catalogs
+}
+
+export async function fetchCatalog(mediaType: string, id: string): Promise<CatalogItem[]> {
+  const page = await requestWithRetry<{ items: CatalogItem[] }>(
+    `${BASE_URL}/api/v1/catalog/${mediaType}/${id}`,
+  )
+  return page.items
+}
+
+export async function fetchCatalogSearch(query: string): Promise<CatalogItem[]> {
+  const page = await requestWithRetry<{ items: CatalogItem[] }>(
+    `${BASE_URL}/api/v1/catalog/search?q=${encodeURIComponent(query)}`,
+  )
+  return page.items
+}
+
+export function fetchCatalogDetail(mediaType: string, imdbId: string): Promise<CatalogDetail> {
+  return requestWithRetry<CatalogDetail>(
+    `${BASE_URL}/api/v1/catalog/${mediaType}/${imdbId}/meta`,
+  )
+}
+
+export interface ResolveInput {
+  imdb_id: string
+  media_type: "movie" | "series"
+  season?: number | null
+  episode?: number | null
+  title?: string | null
+  year?: number | null
+}
+
+export function resolveCatalogStream(
+  input: ResolveInput,
+): Promise<{ stream_url: string; stream: StreamMeta | null }> {
+  return requestPost<{ stream_url: string; stream: StreamMeta | null }>(
+    `${BASE_URL}/api/v1/catalog/stream`,
+    input,
+  )
 }
 
 /**

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { setFocus, useBackKey, useFocusable, useInfoKey, useScopeLayout } from "@/lib/navigation"
-import { savePlaybackProgress, type MediaDetail } from "@/lib/api"
+import { savePlaybackProgress, type Playable } from "@/lib/api"
 import { formatDuration } from "@/lib/theme"
 import { MediaSurface, type AudioTrack, type MediaSurfaceHandle } from "./MediaSurface"
 import { AudioTracksPanel } from "./AudioTracksPanel"
 import { PlayerInfoOverlay } from "./PlayerInfoOverlay"
 
 interface PlayerScreenProps {
-  media: MediaDetail
+  media: Playable
   onBack: () => void
 }
 
@@ -34,7 +34,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
 
   // Playback bookkeeping kept in refs so teardown always has the latest values.
   const lastPositionRef = useRef(media.resume?.position_ms ?? 0)
-  const lastDurationRef = useRef(media.duration_ms ?? 0)
+  const lastDurationRef = useRef(media.resume?.duration_ms ?? 0)
   const finishedRef = useRef(false)
   const uiTickRef = useRef(0)
 
@@ -100,17 +100,20 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
 
   const persist = useCallback(
     (completed: boolean) => {
+      const mediaId = media.media_id
+      // Catalog items have no numeric library row yet, so resume is not stored.
+      if (mediaId == null) return
       const position = Math.max(0, Math.round(lastPositionRef.current))
       const durationMs = Math.round(lastDurationRef.current)
       if (!completed && position <= 0) return
       void savePlaybackProgress({
-        media_id: media.id,
+        media_id: mediaId,
         position_ms: position,
         duration_ms: durationMs > 0 ? durationMs : null,
         completed,
       })
     },
-    [media.id],
+    [media.media_id],
   )
 
   // Throttled save while playing, plus an immediate save on unmount/exit.
@@ -187,8 +190,21 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     void setFocus(error ? "player-retry" : "player-seek")
   }, [error, attempt])
 
-  // The transport controls are a single horizontal row.
-  useScopeLayout("root", { mode: "row" })
+  // Two nav rows: the scrub bar (Left/Right seek) on top, the button row
+  // (Back / Play-Pause / Info / Audio) below. Up/Down connect them, so every
+  // control stays reachable while the scrub owns Left/Right for seeking.
+  useScopeLayout(
+    "root",
+    error
+      ? { mode: "row" }
+      : {
+          mode: "grid",
+          rows: [
+            ["player-seek"],
+            ["player-back", "player-playpause", "player-info-button", "player-audio"],
+          ],
+        },
+  )
 
   return (
     <div className="player">
@@ -298,7 +314,7 @@ function PlayerOsd({
   const { ref: playPauseRef, focused: playPauseFocused } = useFocusable({
     focusKey: "player-playpause",
     onEnterPress: () => onTogglePlay(),
-    ...seekControls,
+    onFocus: onShowOsd,
   })
 
   const { ref: backRef, focused: backFocused } = useFocusable({
@@ -334,67 +350,71 @@ function PlayerOsd({
       </div>
 
       <div className="player__controls">
-        <button
-          ref={backRef}
-          type="button"
-          data-focused={backFocused}
-          className="player__btn tv-focusable"
-          onClick={onBack}
-        >
-          Back
-        </button>
+        <div className="player__scrub-row">
+          <span className="player__time player__time--elapsed">{elapsed}</span>
 
-        <span className="player__time player__time--elapsed">{elapsed}</span>
-
-        <div
-          ref={seekRef}
-          data-focused={seekFocused}
-          className="player__scrub tv-focusable"
-          role="slider"
-          aria-label="Seek"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(duration)}
-          aria-valuenow={Math.round(time)}
-        >
-          <div className="player__progress">
-            <div
-              className="player__progress-fill"
-              style={{ transform: `scaleX(${progressRatio})` }}
-            />
+          <div
+            ref={seekRef}
+            data-focused={seekFocused}
+            className="player__scrub tv-focusable"
+            role="slider"
+            aria-label="Seek"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(time)}
+          >
+            <div className="player__progress">
+              <div
+                className="player__progress-fill"
+                style={{ transform: `scaleX(${progressRatio})` }}
+              />
+            </div>
           </div>
+
+          <span className="player__time player__time--remaining">{remaining}</span>
         </div>
 
-        <span className="player__time player__time--remaining">{remaining}</span>
+        <div className="player__buttons">
+          <button
+            ref={backRef}
+            type="button"
+            data-focused={backFocused}
+            className="player__btn tv-focusable"
+            onClick={onBack}
+          >
+            Back
+          </button>
 
-        <button
-          ref={playPauseRef}
-          type="button"
-          data-focused={playPauseFocused}
-          className="player__btn tv-focusable"
-          onClick={onTogglePlay}
-        >
-          {playing ? "Pause" : "Play"}
-        </button>
+          <button
+            ref={playPauseRef}
+            type="button"
+            data-focused={playPauseFocused}
+            className="player__btn tv-focusable"
+            onClick={onTogglePlay}
+          >
+            {playing ? "Pause" : "Play"}
+          </button>
 
-        <button
-          ref={infoRef}
-          type="button"
-          data-focused={infoFocused}
-          className="player__btn tv-focusable"
-          onClick={onOpenInfo}
-        >
-          Info
-        </button>
+          <button
+            ref={infoRef}
+            type="button"
+            data-focused={infoFocused}
+            className="player__btn tv-focusable"
+            onClick={onOpenInfo}
+          >
+            Info
+          </button>
 
-        <button
-          ref={audioRef}
-          type="button"
-          data-focused={audioFocused}
-          className="player__btn tv-focusable"
-          onClick={onOpenAudio}
-        >
-          Audio
-        </button>
+          <button
+            ref={audioRef}
+            type="button"
+            data-focused={audioFocused}
+            className="player__btn tv-focusable"
+            onClick={onOpenAudio}
+          >
+            Audio
+          </button>
+        </div>
       </div>
     </div>
   )

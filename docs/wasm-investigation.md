@@ -1,23 +1,24 @@
 # Tizen WebAssembly investigation
 
 Findings from researching Samsung's Tizen WASM capabilities against Sworm's
-current media pipeline, plus the spike that was built to validate the direction.
+media pipeline, and how the WASM ranking engine fits the decoupled architecture.
 
 ## TL;DR / recommendation
 
-- **Keep AVPlay as the player engine.** The existing native `webapis.avplay` path
-  already hardware-decodes H.264/H.265 over direct HTTPS byte-range streams, which
-  is exactly what Sworm needs. Moving to a WASM-based player would be a large
-  regression in effort and reliability.
-- **Standard WebAssembly is available and useful for cheap on-device compute** —
-  Tizen 9.0's web engine is Chromium M120, so a plain `wasm32-unknown-unknown`
-  module loads and runs with **no Samsung Emscripten toolchain**. This is what the
-  spike (`modules/rank-wasm`) demonstrates.
-- **The Samsung `Tizen WASM Player` API is not worth adopting here.** It is a
-  packet-level API that feeds *elementary* A/V frames to the hardware decoder, and
-  requires the app to demux containers itself (e.g. an FFmpeg/WASM pipeline). It
-  only pays off for codecs AVPlay cannot hardware-decode (AV1, RTP/RTSP via the
-  sockets extension) — none of which are in Sworm's current path.
+- **Keep AVPlay as the player engine.** The native `webapis.avplay` path
+  hardware-decodes H.264/H.265 over direct HTTPS byte-range streams — exactly
+  what Sworm needs. A WASM-based player would be a large regression in effort and
+  reliability.
+- **Standard WebAssembly runs on the target.** Tizen 9.0's web engine is
+  Chromium M120, so a plain `wasm32-unknown-unknown` module loads and runs with
+  **no Samsung Emscripten toolchain** and **no `wasm-bindgen` glue**.
+- **The WASM module is the shared release-ranking engine** (no longer a spike):
+  `modules/rank-wasm` ports Harbor's `harbor-core` (parse → trust → score → rank)
+  and is consumed by *both* the Rust backend (as an rlib) and the browser.
+- **The Samsung `Tizen WASM Player` API is not adopted.** It feeds *elementary*
+  A/V packets to the hardware decoder and requires the app to demux containers
+  itself (e.g. an FFmpeg/WASM pipeline). It only pays off for codecs AVPlay
+  cannot hardware-decode (AV1, RTP/RTSP) — none of which are in Sworm's path.
 
 ## What Tizen offers
 
@@ -35,31 +36,50 @@ Key references (Samsung Developer):
   demuxing and hands encoded audio/video frames to the hardware decoder.
 - `Tizen Sockets Extension` grants low-level socket access (RTP/RTSP streaming).
 
-## Why the current design is already the right one
+## The shared ranking engine (`modules/rank-wasm`)
 
-- Direct play is zero-transcode: the Rust backend serves byte ranges
-  (`/media/*`), AVPlay hardware-decodes. CPU ≈ 0 and there is no demux in JS.
-- The backend already does release parsing/ranking (`parse_size_bytes`,
-  `parse_codec`, `parse_resolution`, `score_stream`) in Rust, where it is fast and
-  testable — offloading it to the client is not a win on its own.
+`modules/rank-wasm` is a port of Harbor's `harbor-core`, split into modules:
 
-## The spike (`modules/rank-wasm`)
+- `parser.rs` — release-string parsing (resolution, codec, source, HDR, audio,
+  languages, size, seeders, per-debrid cache flags, scam score).
+- `trust.rs` — the scam/placeholder/size-stub/trailer trust gate.
+- `scoring.rs` — corpus statistics, per-stream scoring, tier assignment, ranking.
+- `types.rs` — the shared `Stream` / `ParsedStream` / `ScoredStream` types.
 
-To prove standard WASM runs on the target, a small, dependency-free Rust crate was
-compiled to `wasm32-unknown-unknown` (no `wasm-bindgen`): it exposes `release_score`
-and `parse_size` over a trivial numeric ABI (caller writes UTF-8 into exported
-linear memory, reads a number back). It mirrors the backend's stream scoring.
+### One implementation, two consumers
 
-- Build: `pnpm build:wasm` (or `cargo build --release --target wasm32-unknown-unknown -p sworm-rank-wasm`).
-- Artifact: `client/src/wasm/rank.wasm` (~60 KB), bundled by Vite via `?url`.
-- Loader: `client/src/lib/streamScore.ts` (with a pure-JS fallback).
-- Integration: `PlayerInfoOverlay` shows a **"Compatibility"** row computed
-  on-device from the resolved release metadata — `0` = rejected, higher = better.
+- **Backend (native rlib):** `backend/src/providers/streams.rs` calls
+  `sworm_rank_wasm::{parser, trust, scoring}` directly to rank stream candidates
+  before debrid routing, and `backend/src/api/media.rs` uses the same parser for
+  the info overlay's metadata. There is no second ranking implementation in the
+  backend.
+- **Client (wasm):** compiled to `wasm32-unknown-unknown` and loaded by
+  `client/src/lib/streamScore.ts`, which exposes `rankStreams` / `parseStreams` /
+  `applyTrust` / `computeCorpusStats` / `scoreStream`.
 
-This is intentionally a spike: the backend remains the source of truth for stream
-selection. The WASM path demonstrates the mechanism and could later host
-client-side ranking for a hypothetical in-app stream picker, or any other hot
-compute, without adding a native dependency.
+### ABI
+
+To avoid a `wasm-bindgen` / `wasm-pack` toolchain (keeping the build a plain
+`cargo build --target wasm32-unknown-unknown`), the module exposes a
+dependency-free JSON ABI: the host writes a UTF-8 JSON request into exported
+linear memory (`sworm_alloc`), calls an export, and reads a length-prefixed JSON
+response. Response frame: `u32_le(payload_len) || {"ok":true,"value":…}`. The
+host supplies the `env.sworm_now_ms` import (the module has no clock).
+
+- Build: `pnpm build:wasm`
+  (`cargo build --release --target wasm32-unknown-unknown -p sworm-rank-wasm`).
+- Artifact: `client/src/wasm/rank.wasm` (bundled by Vite via `?url`).
+
+### Where it is used on the client
+
+- **Stream picker** (`client/src/components/player/StreamPicker.tsx`): the
+  player's **Streams** panel fetches the backend's ranked candidates
+  (`POST /api/v1/streams/candidates`) and re-ranks them on-device for
+  tier/quality display; selecting a row switches the AVPlay source in place,
+  resuming at the current position.
+- **Info overlay** (`client/src/components/player/PlayerInfoOverlay.tsx`): shows
+  a **"Compatibility"** row derived from the trust gate (a rejected release shows
+  "Incompatible"; otherwise the score).
 
 ## Possible future work (only if a need appears)
 
@@ -67,7 +87,5 @@ compute, without adding a native dependency.
    software decoder) would matter. High effort: FFmpeg.wasm demux + decode on a
    low-power TV, and it needs the Samsung Emscripten SDK. Not recommended until a
    concrete codec gap is observed.
-2. **Client-side release ranking** — expand the spike into a real stream picker
-   that scores/orders releases locally. Low value while the backend does it.
-3. **Offline search normalization** — WASM could normalize/rank search results
-   client-side to cut round-trips; again marginal for a single-user server.
+2. **`wasm-opt` size pass** — the module is ~1.4 MB (regex + unicode tables from
+   the parser). Strip/optimise if the bundle budget ever tightens.

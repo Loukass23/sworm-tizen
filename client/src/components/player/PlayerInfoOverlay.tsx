@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
 import type { Playable } from "@/lib/api"
-import { releaseScore } from "@/lib/streamScore"
+import { rankStreams } from "@/lib/streamScore"
 import { formatBytes } from "@/lib/theme"
 
 const INFO_FOCUS_KEY = "player-info"
@@ -42,22 +42,37 @@ export function PlayerInfoOverlay({ media, onClose }: PlayerInfoOverlayProps) {
   const sizeBytes = stream?.size_bytes ?? null
   const source = stream?.via ?? "Remote"
 
-  // Recomputed on-device by the WASM ranker (spike): 0 means the release is
-  // rejected, otherwise higher is better for this TV.
+  // Recomputed on-device by the WASM ranker: a trust rejection means the
+  // release is incompatible, otherwise higher is better for this TV.
   const [compat, setCompat] = useState<number | null>(null)
   const releaseText = stream?.description ?? stream?.name ?? ""
+  const streamName = stream?.name ?? ""
   useEffect(() => {
     if (!releaseText) return
     let cancelled = false
-    releaseScore(releaseText).then((score) => {
-      if (!cancelled) setCompat(score)
-    })
+    void (async () => {
+      try {
+        const result = await rankStreams([
+          { name: streamName || undefined, title: releaseText, description: releaseText },
+        ])
+        if (cancelled) return
+        const primary = result.picker.primary
+        setCompat(result.rejected.length > 0 || !primary ? 0 : (primary.score ?? 0))
+      } catch {
+        // WASM unavailable — leave the row blank rather than a stale score.
+        if (!cancelled) setCompat(null)
+      }
+    })()
     return () => {
       cancelled = true
     }
-  }, [releaseText])
+  }, [releaseText, streamName])
   const compatLabel =
-    !releaseText ? null : compat == null ? null : compat === 0 ? "Incompatible" : `${compat} pts`
+    !releaseText || compat == null
+      ? null
+      : compat === 0
+        ? "Incompatible"
+        : `${Math.round(compat)} pts`
 
   const rows: Array<[string, string | null | undefined]> = [
     ["Source", source],

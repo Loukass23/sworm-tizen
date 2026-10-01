@@ -15,6 +15,10 @@
     "build:tizen": "pnpm --filter sworm-client build:tizen",
     "build:wasm": "node client/scripts/build-wasm.mjs",
     "package:wgt": "pnpm --filter sworm-client package:wgt",
-    "package:zip": "pnpm --filter sworm-client package:zip"
+    "package:zip": "pnpm --filter sworm-client package:zip",
+    "deploy:tizen": "pnpm --filter sworm-client deploy:tizen",
+    "launch:tizen": "pnpm --filter sworm-client launch:tizen",
+    "reinstall:tizen": "pnpm --filter sworm-client reinstall:tizen",
+    "uninstall:tizen": "pnpm --filter sworm-client uninstall:tizen"
   }
 }

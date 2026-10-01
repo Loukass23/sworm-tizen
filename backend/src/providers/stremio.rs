@@ -15,15 +15,37 @@ use super::{HttpTransport, Provider, ProviderError, ProviderResult, StreamEntry}
 #[derive(Clone)]
 pub struct StremioAddon {
     base_url: String,
+    /// Host-derived display name, used for provenance and addon-aware ranking.
+    name: String,
     transport: Arc<dyn HttpTransport>,
 }
 
 impl StremioAddon {
     pub fn new(base_url: impl Into<String>, transport: Arc<dyn HttpTransport>) -> Self {
+        let base_url = normalize_base(&base_url.into());
+        let name = host_label(&base_url);
         Self {
-            base_url: normalize_base(&base_url.into()),
+            base_url,
+            name,
             transport,
         }
+    }
+
+    /// The addon's host-derived display name (e.g. `torrentio.strem.fun`).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Fetch and parse the addon manifest.
+    pub async fn manifest(&self) -> ProviderResult<Value> {
+        let url = format!("{}/manifest.json", self.base_url);
+        self.transport.get_json(&url, None).await
+    }
+
+    /// The catalogs this addon declares in its manifest. Drives the dashboard's
+    /// addon-generated rows alongside the curated Cinemeta set.
+    pub async fn catalogs(&self) -> ProviderResult<Vec<CatalogResource>> {
+        Ok(parse_catalogs(&self.manifest().await?))
     }
 
     fn stream_url(&self, media_type: &str, target_id: &str) -> String {
@@ -83,10 +105,58 @@ fn normalize_base(base: &str) -> String {
     trimmed.strip_suffix("/manifest.json").unwrap_or(trimmed).to_owned()
 }
 
+/// Derive a display name from a base URL's host (e.g.
+/// `https://torrentio.strem.fun` -> `torrentio.strem.fun`).
+fn host_label(base: &str) -> String {
+    let without_scheme = base.split("://").nth(1).unwrap_or(base);
+    let host = without_scheme.split('/').next().unwrap_or(without_scheme);
+    host.trim_start_matches("www.").to_owned()
+}
+
+/// A catalog declared by an addon manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogResource {
+    pub media_type: String,
+    pub id: String,
+    pub name: String,
+}
+
+/// Extract the catalogs from an addon manifest (`{ "catalogs": [ ... ] }`).
+pub fn parse_catalogs(manifest: &Value) -> Vec<CatalogResource> {
+    manifest
+        .get("catalogs")
+        .and_then(|value| value.as_array())
+        .map(|catalogs| {
+            catalogs
+                .iter()
+                .filter_map(|catalog| {
+                    let media_type = catalog.get("type").and_then(|v| v.as_str())?.to_owned();
+                    let id = catalog.get("id").and_then(|v| v.as_str())?.to_owned();
+                    let name = catalog
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or(&id)
+                        .to_owned();
+                    Some(CatalogResource {
+                        media_type,
+                        id,
+                        name,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[async_trait]
 impl Provider for StremioAddon {
     fn id(&self) -> &'static str {
         "stremio"
+    }
+
+    fn label(&self) -> String {
+        self.name.clone()
     }
 
     async fn resolve_stream(&self, target_id: &str, media_type: &str) -> ProviderResult<Vec<StreamEntry>> {
@@ -143,6 +213,9 @@ pub fn parse_stream_response(json: &Value) -> ProviderResult<Vec<StreamEntry>> {
             name,
             description,
             quality,
+            // Provenance is stamped by the resolver (which knows the addon).
+            addon_id: None,
+            addon_name: None,
         });
     }
 
@@ -573,5 +646,30 @@ mod tests {
         assert_eq!(leading_year("2008-2013"), Some(2008));
         assert_eq!(leading_year("N/A"), None);
         assert_eq!(leading_year("99"), None);
+    }
+
+    #[test]
+    fn parses_catalogs_from_manifest() {
+        let manifest = json!({
+            "catalogs": [
+                { "type": "movie", "id": "top", "name": "Top Movies" },
+                { "type": "series", "id": "top" },
+                { "id": "no-type" }
+            ]
+        });
+
+        let catalogs = parse_catalogs(&manifest);
+        assert_eq!(catalogs.len(), 2);
+        assert_eq!(catalogs[0].media_type, "movie");
+        assert_eq!(catalogs[0].name, "Top Movies");
+        // A missing name falls back to the catalog id.
+        assert_eq!(catalogs[1].name, "top");
+    }
+
+    #[test]
+    fn host_label_extracts_host_without_www() {
+        assert_eq!(host_label("https://torrentio.strem.fun"), "torrentio.strem.fun");
+        assert_eq!(host_label("http://www.example.com/path"), "example.com");
+        assert_eq!(host_label("https://a.example/"), "a.example");
     }
 }

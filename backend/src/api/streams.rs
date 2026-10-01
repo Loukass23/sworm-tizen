@@ -59,6 +59,108 @@ pub async fn resolve(
     Ok(Json(json!({ "streams": streams })))
 }
 
+#[derive(Deserialize)]
+pub struct CandidatesRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    pub media_type: String,
+    #[serde(default)]
+    pub season: Option<i64>,
+    #[serde(default)]
+    pub episode: Option<i64>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+}
+
+/// `POST /api/v1/streams/candidates` — the ranked candidate list for a target.
+///
+/// Unlike [`resolve`], which returns the single best pick, this returns every
+/// playable candidate (best-first) so the client can present a stream picker.
+pub async fn candidates(
+    State(state): State<AppState>,
+    Json(request): Json<CandidatesRequest>,
+) -> AppResult<Json<Value>> {
+    let title = request
+        .title
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| request.imdb_id.clone())
+        .unwrap_or_default();
+    let target = StreamTarget {
+        title,
+        year: request.year,
+        media_type: request.media_type,
+        season: request.season,
+        episode: request.episode,
+        imdb_id: request.imdb_id,
+    };
+    let streams = resolve_stream_candidates(&state, &target).await;
+    Ok(Json(json!({ "streams": streams })))
+}
+
+/// Resolve every playable candidate for a target (best-first), best-effort.
+pub async fn resolve_stream_candidates(
+    state: &AppState,
+    target: &StreamTarget,
+) -> Vec<ResolvedStream> {
+    let settings = providers::load_settings(&state.db).await;
+    if settings.stremio_addons.is_empty() {
+        return Vec::new();
+    }
+
+    let transport = Arc::new(ReqwestTransport::new(state.http.clone()));
+    let stream_addons = build_addons(&settings.stremio_addons, transport.clone());
+    let meta_addons =
+        build_addons(&providers::meta_addon_bases(&settings.stremio_addons), transport.clone());
+
+    let imdb = match target.imdb_id.clone().filter(|id| !id.is_empty()) {
+        Some(id) => id,
+        None => match providers::lookup_imdb_id(
+            &meta_addons,
+            &target.media_type,
+            &target.title,
+            target.year,
+        )
+        .await
+        {
+            Some(id) => id,
+            None => return Vec::new(),
+        },
+    };
+
+    let target_id = providers::build_target_id(
+        &imdb,
+        &target.media_type,
+        target.season,
+        target.episode,
+    );
+
+    let debrid: Arc<dyn DebridProvider> = match settings.torbox_api_key.filter(|k| !k.is_empty()) {
+        Some(key) => Arc::new(TorBox::new(key, transport.clone())),
+        None => Arc::new(NoopDebrid),
+    };
+
+    let trust_opts = providers::trust_options(
+        &target.media_type,
+        Some(target.title.as_str()),
+        target.year,
+        target.season,
+        target.episode,
+    );
+    let score_opts = providers::score_options(providers::debrid_slugs(debrid.id()));
+    providers::resolve_candidates_with_trust(
+        &stream_addons,
+        debrid,
+        &target_id,
+        &target.media_type,
+        &trust_opts,
+        &score_opts,
+    )
+    .await
+}
+
 /// Map a provider failure onto an HTTP response. A torrent that is not ready in
 /// time becomes `504 Gateway Timeout` (the caller may retry); everything else
 /// upstream becomes `502 Bad Gateway`.
@@ -137,8 +239,23 @@ pub async fn resolve_stream_url(
         None => Arc::new(NoopDebrid),
     };
 
-    let resolved =
-        providers::resolve_target(&stream_addons, debrid, &target_id, &target.media_type).await?;
+    let trust_opts = providers::trust_options(
+        &target.media_type,
+        Some(target.title.as_str()),
+        target.year,
+        target.season,
+        target.episode,
+    );
+    let score_opts = providers::score_options(providers::debrid_slugs(debrid.id()));
+    let resolved = providers::resolve_target_with_trust(
+        &stream_addons,
+        debrid,
+        &target_id,
+        &target.media_type,
+        &trust_opts,
+        &score_opts,
+    )
+    .await?;
 
     store_cache(state, &target_id, &target.media_type, &resolved).await;
     Some(resolved)

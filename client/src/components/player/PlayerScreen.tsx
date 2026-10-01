@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { setFocus, useBackKey, useFocusable, useInfoKey, useScopeLayout } from "@/lib/navigation"
 import {
+  fetchStreamCandidates,
   saveCatalogProgress,
   savePlaybackProgress,
   simklScrobble,
+  type CandidatesInput,
   type Playable,
 } from "@/lib/api"
+import { rankStreams, type RawStream } from "@/lib/streamScore"
 import { formatDuration } from "@/lib/theme"
 import { MediaSurface, type AudioTrack, type MediaSurfaceHandle } from "./MediaSurface"
 import { AudioTracksPanel } from "./AudioTracksPanel"
 import { PlayerInfoOverlay } from "./PlayerInfoOverlay"
+import { StreamPicker } from "./StreamPicker"
+import {
+  pickableFromCandidate,
+  pickableFromScored,
+  type PickableStream,
+} from "@/lib/streamPicker"
 
 interface PlayerScreenProps {
   media: Playable
@@ -20,6 +29,31 @@ const OSD_HIDE_DELAY = 3500
 const SEEK_STEP_SECONDS = 15
 const PROGRESS_SAVE_INTERVAL = 5000
 const UI_UPDATE_INTERVAL = 250
+
+/** The resolution target for the stream picker, if one can be derived. */
+function candidatesInput(media: Playable): CandidatesInput | null {
+  if (media.catalog) {
+    return {
+      title: media.catalog.title,
+      year: media.catalog.year,
+      media_type: media.catalog.media_type,
+      season: media.catalog.season,
+      episode: media.catalog.episode,
+      imdb_id: media.catalog.imdb_id,
+    }
+  }
+  if (media.target) {
+    return {
+      title: media.target.title,
+      year: media.target.year,
+      media_type: media.target.media_type,
+      season: media.target.season,
+      episode: media.target.episode,
+      imdb_id: media.target.imdb_id,
+    }
+  }
+  return null
+}
 
 export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const surfaceRef = useRef<MediaSurfaceHandle>(null)
@@ -37,13 +71,22 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const [activeAudioIndex, setActiveAudioIndex] = useState<number | null>(null)
   const [infoOpen, setInfoOpen] = useState(false)
 
+  // Stream switching: the active source URL drives `MediaSurface`, and the
+  // picker surfaces every ranked candidate the backend returned.
+  const [source, setSource] = useState(media.stream_url)
+  const [startAt, setStartAt] = useState(
+    media.resume?.position_ms ? media.resume.position_ms / 1000 : 0,
+  )
+  const [activeUrl, setActiveUrl] = useState(media.stream_url)
+  const [streamsOpen, setStreamsOpen] = useState(false)
+  const [streamsLoading, setStreamsLoading] = useState(false)
+  const [streamCandidates, setStreamCandidates] = useState<PickableStream[]>([])
+
   // Playback bookkeeping kept in refs so teardown always has the latest values.
   const lastPositionRef = useRef(media.resume?.position_ms ?? 0)
   const lastDurationRef = useRef(media.resume?.duration_ms ?? 0)
   const finishedRef = useRef(false)
   const uiTickRef = useRef(0)
-
-  const startPosition = media.resume?.position_ms ? media.resume.position_ms / 1000 : 0
 
   const showOsd = useCallback(() => {
     setOsdVisible(true)
@@ -74,6 +117,78 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     void setFocus("player-audio")
   }, [])
 
+  // Fetch + rank candidate streams for the current title, then open the picker.
+  const openStreams = useCallback(() => {
+    setStreamsOpen(true)
+    setStreamsLoading(true)
+    setStreamCandidates([])
+    showOsd()
+
+    const input = candidatesInput(media)
+    if (!input) {
+      setStreamsLoading(false)
+      return
+    }
+
+    void (async () => {
+      try {
+        const candidates = await fetchStreamCandidates(input)
+        let rows: PickableStream[]
+        try {
+          const raw: RawStream[] = candidates.map((candidate) => ({
+            name: candidate.name ?? undefined,
+            title: candidate.description ?? candidate.name ?? undefined,
+            description: candidate.description ?? undefined,
+            url: candidate.url,
+            addonName: candidate.via,
+          }))
+          const ranked = await rankStreams(raw)
+          rows = [...ranked.picker.all]
+            .sort((a, b) => b.score - a.score)
+            .map(pickableFromScored)
+        } catch {
+          // WASM unavailable — still present the candidates unranked.
+          rows = candidates.map(pickableFromCandidate)
+        }
+        setStreamCandidates(rows)
+      } catch {
+        setStreamCandidates([])
+      } finally {
+        setStreamsLoading(false)
+      }
+    })()
+  }, [media, showOsd])
+
+  const closeStreams = useCallback(() => {
+    setStreamsOpen(false)
+    void setFocus("player-streams")
+  }, [])
+
+  // Switch the active source in place, resuming at the current position. The
+  // `MediaSurface` effect re-runs on `src`/`startPosition` change and performs
+  // the full open -> prepare -> seek -> play lifecycle.
+  const selectStream = useCallback(
+    (stream: PickableStream) => {
+      if (!stream.url || stream.url === activeUrl) {
+        setStreamsOpen(false)
+        void setFocus("player-streams")
+        return
+      }
+      const current = surfaceRef.current?.getCurrentTime() ?? 0
+      lastPositionRef.current = current * 1000
+      finishedRef.current = false
+      setError(null)
+      setBuffering(true)
+      setPlaying(true)
+      setStartAt(current)
+      setActiveUrl(stream.url)
+      setSource(stream.url)
+      setStreamsOpen(false)
+      void setFocus("player-streams")
+    },
+    [activeUrl],
+  )
+
   const openInfo = useCallback(() => {
     setInfoOpen(true)
     showOsd()
@@ -88,6 +203,10 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   useBackKey(() => {
     if (audioPanelOpen) {
       closeAudioPanel()
+      return
+    }
+    if (streamsOpen) {
+      closeStreams()
       return
     }
     if (infoOpen) {
@@ -241,8 +360,8 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   }, [error, attempt])
 
   // Two nav rows: the scrub bar (Left/Right seek) on top, the button row
-  // (Back / Play-Pause / Info / Audio) below. Up/Down connect them, so every
-  // control stays reachable while the scrub owns Left/Right for seeking.
+  // (Back / Play-Pause / Streams / Info / Audio) below. Up/Down connect them, so
+  // every control stays reachable while the scrub owns Left/Right for seeking.
   useScopeLayout(
     "root",
     error
@@ -251,7 +370,13 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           mode: "grid",
           rows: [
             ["player-seek"],
-            ["player-back", "player-playpause", "player-info-button", "player-audio"],
+            [
+              "player-back",
+              "player-playpause",
+              "player-streams",
+              "player-info-button",
+              "player-audio",
+            ],
           ],
         },
   )
@@ -261,8 +386,8 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       <MediaSurface
         key={attempt}
         ref={surfaceRef}
-        src={media.stream_url}
-        startPosition={startPosition}
+        src={source}
+        startPosition={startAt}
         onTimeUpdate={handleTimeUpdate}
         onPlayStateChange={setPlaying}
         onBufferingChange={handleBuffering}
@@ -288,6 +413,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           onTogglePlay={togglePlay}
           onSeekBy={seekBy}
           onShowOsd={showOsd}
+          onOpenStreams={openStreams}
           onOpenAudio={openAudioPanel}
           onOpenInfo={openInfo}
           onBack={onBack}
@@ -300,6 +426,16 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           activeIndex={activeAudioIndex}
           onSelect={selectAudioTrack}
           onClose={closeAudioPanel}
+        />
+      )}
+
+      {streamsOpen && (
+        <StreamPicker
+          streams={streamCandidates}
+          activeUrl={activeUrl}
+          loading={streamsLoading}
+          onSelect={selectStream}
+          onClose={closeStreams}
         />
       )}
 
@@ -317,6 +453,7 @@ interface PlayerOsdProps {
   onTogglePlay: () => void
   onSeekBy: (delta: number) => void
   onShowOsd: () => void
+  onOpenStreams: () => void
   onOpenAudio: () => void
   onOpenInfo: () => void
   onBack: () => void
@@ -336,6 +473,7 @@ function PlayerOsd({
   onTogglePlay,
   onSeekBy,
   onShowOsd,
+  onOpenStreams,
   onOpenAudio,
   onOpenInfo,
   onBack,
@@ -370,6 +508,12 @@ function PlayerOsd({
   const { ref: backRef, focused: backFocused } = useFocusable({
     focusKey: "player-back",
     onEnterPress: () => onBack(),
+    onFocus: onShowOsd,
+  })
+
+  const { ref: streamsRef, focused: streamsFocused } = useFocusable({
+    focusKey: "player-streams",
+    onEnterPress: () => onOpenStreams(),
     onFocus: onShowOsd,
   })
 
@@ -443,6 +587,16 @@ function PlayerOsd({
             onClick={onTogglePlay}
           >
             {playing ? "Pause" : "Play"}
+          </button>
+
+          <button
+            ref={streamsRef}
+            type="button"
+            data-focused={streamsFocused}
+            className="player__btn tv-focusable"
+            onClick={onOpenStreams}
+          >
+            Streams
           </button>
 
           <button

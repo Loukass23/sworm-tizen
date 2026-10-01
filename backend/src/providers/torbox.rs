@@ -306,6 +306,8 @@ mod tests {
             name: None,
             description: None,
             quality: None,
+            addon_id: None,
+            addon_name: None,
         }
     }
 
@@ -635,6 +637,8 @@ mod tests {
             name: None,
             description: None,
             quality: None,
+            addon_id: None,
+            addon_name: None,
         };
 
         let url = torbox.resolve(&entry).await.unwrap();

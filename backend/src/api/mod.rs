@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/playback/progress", post(playback::upsert))
         .route("/api/v1/scan", post(scan::trigger))
         .route("/api/v1/streams/resolve", post(streams::resolve))
+        .route("/api/v1/streams/candidates", post(streams::candidates))
         .route("/api/v1/anime/search", get(anime::search))
         .route("/api/v1/anime/{id}", get(anime::details))
         .route("/api/v1/simkl/status", get(simkl::status))

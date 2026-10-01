@@ -21,6 +21,7 @@ serde_json.workspace = true
 rusqlite.workspace = true
 reqwest.workspace = true
 async-trait.workspace = true
+sworm-rank-wasm.workspace = true
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }

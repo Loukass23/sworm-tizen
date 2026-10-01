@@ -307,22 +307,30 @@ async fn resolve_remote(
 /// release metadata (Torrentio/TorBox carry codec/size/quality in the name and
 /// description).
 pub(crate) fn stream_meta(stream: &ResolvedStream) -> StreamMeta {
-    let text = format!(
-        "{} {} {}",
-        stream.name.as_deref().unwrap_or(""),
-        stream.description.as_deref().unwrap_or(""),
-        stream.quality.as_deref().unwrap_or(""),
-    );
+    // Reuse the shared harbor-core parser rather than a second backend copy.
+    let parsed = sworm_rank_wasm::parser::parse_stream(sworm_rank_wasm::types::Stream {
+        name: stream.name.clone(),
+        title: stream.description.clone(),
+        description: stream.description.clone(),
+        ..Default::default()
+    });
 
     StreamMeta {
         quality: stream.quality.clone(),
-        resolution: crate::providers::parse_resolution(&text).map(str::to_owned),
-        codec: crate::providers::parse_codec(&text).map(str::to_owned),
-        size_bytes: crate::providers::parse_size_bytes(&text),
+        resolution: enum_label(&parsed.resolution),
+        codec: enum_label(&parsed.codec),
+        size_bytes: parsed.size,
         via: Some(stream.via.clone()),
         name: stream.name.clone(),
         description: stream.description.clone(),
     }
+}
+
+/// The wire label of a serde-renamed enum variant (`4K`, `HEVC`, …).
+fn enum_label<T: serde::Serialize>(value: &T) -> Option<String> {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
 }
 
 fn progress_for(conn: &Connection, media_id: i64) -> AppResult<Option<Progress>> {

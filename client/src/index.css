@@ -657,6 +657,59 @@ body {
   margin-top: 4px;
 }
 
+/* Stream picker — wider than the audio/info panels, rows carry release detail. */
+.player__panel--streams {
+  width: min(760px, 64vw);
+}
+
+.player__stream {
+  align-items: center;
+  gap: 20px;
+}
+
+.player__stream-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.player__stream-title {
+  font-size: 19px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player__stream-meta {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player__stream-tags {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.player__stream-tier {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
 .player__info-list {
   margin: 0;
   display: flex;

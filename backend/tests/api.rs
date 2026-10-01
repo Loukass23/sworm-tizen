@@ -388,6 +388,28 @@ async fn stream_resolve_requires_configured_addons() {
 }
 
 #[tokio::test]
+async fn stream_candidates_returns_ranked_list_for_catalog_item() {
+    let h = harness().await;
+    let addon_base = mock_addon_server().await;
+    providers::set_setting(&h.db, "stremio_addons", &addon_base)
+        .await
+        .unwrap();
+
+    let (status, body) = post_json(
+        &h.router,
+        "/api/v1/streams/candidates",
+        r#"{"title":"Stranger Things","media_type":"series","season":1,"episode":1}"#,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let streams = v["streams"].as_array().unwrap();
+    assert_eq!(streams.len(), 1, "expected one candidate, got {streams:?}");
+    assert!(streams[0]["url"].as_str().unwrap().ends_with("/stream.mp4"));
+}
+
+#[tokio::test]
 async fn catalog_progress_round_trips_and_surfaces_in_continue() {
     let h = harness().await;
 

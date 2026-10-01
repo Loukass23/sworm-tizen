@@ -1,175 +1,436 @@
-//! Client-side release-metadata ranker, compiled to WebAssembly.
+//! Sworm on-device stream ranking engine (WebAssembly).
 //!
-//! This is a spike to prove standard WebAssembly runs on the target (Tizen 9.0
-//! is Chromium M120, so a plain `wasm32-unknown-unknown` module needs no
-//! Samsung Emscripten toolchain). It mirrors the backend's `score_stream` logic
-//! so a torrent release string can be scored on-device without a network round
-//! trip.
+//! The `parser`, `trust`, `scoring` and `types` modules are ported near-verbatim
+//! from [`harbor-core`](https://github.com/harborstremio/harbor) (MIT License,
+//! Copyright (c) 2026 Harbor). The upstream crate exposes the same pipeline via
+//! `wasm-bindgen`; here it is exposed through a dependency-free JSON ABI so the
+//! module builds with only `cargo build --target wasm32-unknown-unknown` (no
+//! `wasm-bindgen`/`wasm-pack` toolchain required), matching Sworm's existing
+//! WASM build (`client/scripts/build-wasm.mjs`).
 //!
-//! The ABI is deliberately trivial — numeric returns, caller supplies the UTF-8
-//! bytes and reads results from the exported linear memory — so no
-//! `wasm-bindgen` glue is required.
+//! # ABI
+//!
+//! All exports take a pointer/length pair describing a UTF-8 JSON request in
+//! linear memory and return a pointer to a length-prefixed response:
+//!
+//! ```text
+//! response := u32_le(payload_len) || payload_utf8_json
+//! payload  := { "ok": true, "value": <T> } | { "ok": false, "error": "<msg>" }
+//! ```
+//!
+//! Memory is managed by the host: allocate request buffers with
+//! [`sworm_alloc`], free every buffer (request and response) with
+//! [`sworm_dealloc`] using its exact byte length. The host must provide the
+//! `env.sworm_now_ms` import (the module has no clock on `wasm32-unknown-unknown`).
+//!
+//! The pipeline mirrors Harbor's `runPipelinePure`:
+//! `parseStreams -> applyTrust -> computeCorpusStats -> scoreStream -> rankAndPick`.
 
-/// Largest release we accept for the TV (mirrors `MAX_STREAM_BYTES`).
-const MAX_STREAM_BYTES: u64 = 25 * (1 << 30);
+pub mod parser;
+pub mod scoring;
+pub mod trust;
+pub mod types;
 
-/// Score a release string for this TV. Returns 0 when the release must be
-/// rejected (remux / DTS / oversized); otherwise higher is better (resolution
-/// dominates, natively-supported codecs add a bonus).
-///
-/// # Safety
-/// `ptr`/`len` must describe valid memory for the duration of the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn release_score(ptr: *const u8, len: usize) -> u32 {
-    // SAFETY: caller guarantees `ptr`/`len` describe valid memory.
-    let text = unsafe { std::slice::from_raw_parts(ptr, len) };
-    let Ok(text) = std::str::from_utf8(text) else {
-        return 0;
-    };
-    let text = text.to_lowercase();
+pub use types::*;
 
-    for token in ["remux", "dts", "truehd", "true-hd"] {
-        if text.contains(token) {
-            return 0;
-        }
-    }
-    if parse_size_bytes(&text).is_some_and(|size| size > MAX_STREAM_BYTES) {
-        return 0;
-    }
+use serde::{Deserialize, Serialize};
 
-    let resolution = if text.contains("2160p") || text.contains("4k") || text.contains("uhd") {
-        400
-    } else if text.contains("1080p") {
-        300
-    } else if text.contains("720p") {
-        200
-    } else if text.contains("480p") {
-        100
-    } else {
-        50
-    };
+// ---------------------------------------------------------------------------
+// Host-provided clock
+// ---------------------------------------------------------------------------
 
-    let mut score = resolution;
-    for token in [
-        "hevc",
-        "h.265",
-        "h265",
-        "x265",
-        "eac3",
-        "ddp",
-        "ac3",
-        "dolby digital plus",
-    ] {
-        if text.contains(token) {
-            score += 10;
-        }
-    }
-    score
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    /// Wall-clock time in milliseconds since the Unix epoch, provided by the
+    /// host import object (`Date.now()` in JS).
+    fn sworm_now_ms() -> f64;
 }
 
-/// Parse the largest human-readable size in a release string (`6.73 GB`,
-/// `1.2 GiB`) into bytes, or 0 when none is present.
-///
-/// # Safety
-/// `ptr`/`len` must describe valid memory for the duration of the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn parse_size(ptr: *const u8, len: usize) -> u64 {
-    // SAFETY: caller guarantees `ptr`/`len` describe valid memory.
-    let text = unsafe { std::slice::from_raw_parts(ptr, len) };
-    let Ok(text) = std::str::from_utf8(text) else {
-        return 0;
-    };
-    parse_size_bytes(&text.to_lowercase()).unwrap_or(0)
+/// Current time in milliseconds since the Unix epoch.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn now_ms() -> f64 {
+    // SAFETY: `sworm_now_ms` is supplied by the host at instantiation time.
+    unsafe { sworm_now_ms() }
 }
 
-fn parse_size_bytes(lower: &str) -> Option<u64> {
-    const UNITS: &[(&str, u64)] = &[
-        ("tb", 1 << 40),
-        ("tib", 1 << 40),
-        ("gb", 1 << 30),
-        ("gib", 1 << 30),
-        ("mb", 1 << 20),
-        ("mib", 1 << 20),
-        ("kb", 1 << 10),
-        ("kib", 1 << 10),
-    ];
+/// Current time in milliseconds since the Unix epoch (native, for tests).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn now_ms() -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
 
-    let bytes = lower.as_bytes();
-    let mut best: Option<u64> = None;
-    let mut i = 0;
+// ---------------------------------------------------------------------------
+// Linear-memory helpers
+// ---------------------------------------------------------------------------
 
-    while i < bytes.len() {
-        if !bytes[i].is_ascii_digit() {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-        }
-        let number: String = lower[start..i].to_owned();
+fn leak_boxed(mut bytes: Box<[u8]>) -> *mut u8 {
+    let ptr = bytes.as_mut_ptr();
+    std::mem::forget(bytes);
+    ptr
+}
 
-        let mut j = i;
-        while j < bytes.len() && bytes[j] == b' ' {
-            j += 1;
-        }
-        if let Some((_, multiplier)) = UNITS.iter().find(|(unit, _)| lower[j..].starts_with(unit))
-            && let Ok(value) = number.parse::<f64>()
-        {
-            let size = (value * *multiplier as f64) as u64;
-            if best.is_none_or(|current| size > current) {
-                best = Some(size);
-            }
+/// Free a buffer previously returned by [`sworm_alloc`] or an export.
+///
+/// # Safety
+/// `ptr`/`len` must describe a buffer allocated by this module and not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sworm_dealloc(ptr: *mut u8, len: usize) {
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees the pointer/length pair came from this module.
+    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+}
+
+/// Allocate `len` zeroed bytes for a request buffer. Free with [`sworm_dealloc`].
+#[unsafe(no_mangle)]
+pub extern "C" fn sworm_alloc(len: usize) -> *mut u8 {
+    leak_boxed(vec![0u8; len].into_boxed_slice())
+}
+
+/// Read a caller-owned input buffer.
+///
+/// # Safety
+/// `ptr`/`len` must describe a valid, readable buffer.
+unsafe fn read_input(ptr: *const u8, len: usize) -> Vec<u8> {
+    if ptr.is_null() || len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: caller guarantees `ptr`/`len` describe valid memory.
+    unsafe { std::slice::from_raw_parts(ptr, len).to_vec() }
+}
+
+/// Wrap a JSON payload in the `u32_le(len) || bytes` response frame.
+fn write_output(payload: Vec<u8>) -> *mut u8 {
+    let len = payload.len();
+    let mut out = Vec::with_capacity(len + 4);
+    out.extend_from_slice(&(len as u32).to_le_bytes());
+    out.extend_from_slice(&payload);
+    leak_boxed(out.into_boxed_slice())
+}
+
+// ---------------------------------------------------------------------------
+// Response envelope
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct OkEnvelope<T> {
+    ok: bool,
+    value: T,
+}
+
+#[derive(Serialize)]
+struct ErrEnvelope {
+    ok: bool,
+    error: String,
+}
+
+fn encode_ok<T: Serialize>(value: T) -> Vec<u8> {
+    match serde_json::to_vec(&OkEnvelope { ok: true, value }) {
+        Ok(bytes) => bytes,
+        Err(error) => encode_err(format!("failed to serialize response: {error}")),
+    }
+}
+
+fn encode_err(message: String) -> Vec<u8> {
+    serde_json::to_vec(&ErrEnvelope { ok: false, error: message })
+        .unwrap_or_else(|_| br#"{"ok":false,"error":"failed to serialize error"}"#.to_vec())
+}
+
+// ---------------------------------------------------------------------------
+// CorpusStats is not serde-derived upstream; mirror it for the wire format.
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CorpusStatsJson {
+    days_since_release: Option<f64>,
+    trusted_tracked_fraction: f64,
+    theater_capture_fraction: f64,
+    webish_fraction: f64,
+    trusted_tracked_count: usize,
+    median_size: Option<u64>,
+    p90_size: Option<u64>,
+    p10_seeders: Option<u32>,
+    p90_seeders: Option<u32>,
+}
+
+impl From<scoring::CorpusStats> for CorpusStatsJson {
+    fn from(stats: scoring::CorpusStats) -> Self {
+        Self {
+            days_since_release: stats.days_since_release,
+            trusted_tracked_fraction: stats.trusted_tracked_fraction,
+            theater_capture_fraction: stats.theater_capture_fraction,
+            webish_fraction: stats.webish_fraction,
+            trusted_tracked_count: stats.trusted_tracked_count,
+            median_size: stats.median_size,
+            p90_size: stats.p90_size,
+            p10_seeders: stats.p10_seeders,
+            p90_seeders: stats.p90_seeders,
         }
     }
+}
 
-    best
+impl From<CorpusStatsJson> for scoring::CorpusStats {
+    fn from(stats: CorpusStatsJson) -> Self {
+        Self {
+            days_since_release: stats.days_since_release,
+            trusted_tracked_fraction: stats.trusted_tracked_fraction,
+            theater_capture_fraction: stats.theater_capture_fraction,
+            webish_fraction: stats.webish_fraction,
+            trusted_tracked_count: stats.trusted_tracked_count,
+            median_size: stats.median_size,
+            p90_size: stats.p90_size,
+            p10_seeders: stats.p10_seeders,
+            p90_seeders: stats.p90_seeders,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pipeline exports
+// ---------------------------------------------------------------------------
+
+/// Parse raw addon `Stream[]` JSON into `ParsedStream[]` JSON.
+///
+/// # Safety
+/// `ptr`/`len` must describe a valid input buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sworm_parse_streams(ptr: *const u8, len: usize) -> *mut u8 {
+    let input = unsafe { read_input(ptr, len) };
+    write_output(parse_streams_impl(&input))
+}
+
+fn parse_streams_impl(input: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<Vec<Stream>>(input) {
+        Ok(streams) => {
+            let parsed: Vec<ParsedStream> =
+                streams.into_iter().map(parser::parse_stream).collect();
+            encode_ok(parsed)
+        }
+        Err(error) => encode_err(format!("invalid streams: {error}")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrustRequest {
+    #[serde(default)]
+    streams: Vec<ParsedStream>,
+    #[serde(default)]
+    opts: TrustOptions,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrustResponse {
+    keep: Vec<ParsedStream>,
+    rejected: Vec<Rejection>,
+}
+
+/// Filter `ParsedStream[]` through the trust gate.
+///
+/// Request: `{ "streams": ParsedStream[], "opts": TrustOptions }`
+/// Response: `{ "keep": ParsedStream[], "rejected": Rejection[] }`
+///
+/// # Safety
+/// `ptr`/`len` must describe a valid input buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sworm_apply_trust(ptr: *const u8, len: usize) -> *mut u8 {
+    let input = unsafe { read_input(ptr, len) };
+    write_output(apply_trust_impl(&input))
+}
+
+fn apply_trust_impl(input: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<TrustRequest>(input) {
+        Ok(request) => {
+            let result = trust::apply_trust(request.streams, &request.opts);
+            encode_ok(TrustResponse {
+                keep: result.keep,
+                rejected: result.rejected,
+            })
+        }
+        Err(error) => encode_err(format!("invalid trust request: {error}")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CorpusRequest {
+    #[serde(default)]
+    streams: Vec<ParsedStream>,
+    #[serde(default)]
+    opts: ScoreOptions,
+}
+
+/// Compute corpus-wide statistics needed to score individual streams.
+///
+/// Request: `{ "streams": ParsedStream[], "opts": ScoreOptions }`
+/// Response: `CorpusStats`
+///
+/// # Safety
+/// `ptr`/`len` must describe a valid input buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sworm_compute_corpus_stats(ptr: *const u8, len: usize) -> *mut u8 {
+    let input = unsafe { read_input(ptr, len) };
+    write_output(compute_corpus_stats_impl(&input))
+}
+
+fn compute_corpus_stats_impl(input: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<CorpusRequest>(input) {
+        Ok(request) => {
+            let stats = scoring::compute_corpus_stats(&request.streams, &request.opts);
+            encode_ok(CorpusStatsJson::from(stats))
+        }
+        Err(error) => encode_err(format!("invalid corpus request: {error}")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScoreRequest {
+    parsed: ParsedStream,
+    #[serde(default)]
+    opts: ScoreOptions,
+    #[serde(default)]
+    corpus: Option<CorpusStatsJson>,
+}
+
+/// Score one parsed stream given options + corpus stats.
+///
+/// Request: `{ "parsed": ParsedStream, "opts": ScoreOptions, "corpus"?: CorpusStats }`
+/// Response: `ScoredStream`
+///
+/// # Safety
+/// `ptr`/`len` must describe a valid input buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sworm_score_stream(ptr: *const u8, len: usize) -> *mut u8 {
+    let input = unsafe { read_input(ptr, len) };
+    write_output(score_stream_impl(&input))
+}
+
+fn score_stream_impl(input: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<ScoreRequest>(input) {
+        Ok(request) => {
+            let corpus = request
+                .corpus
+                .map(scoring::CorpusStats::from)
+                .unwrap_or_default();
+            let scored = scoring::score_stream(request.parsed, &request.opts, &corpus);
+            encode_ok(scored)
+        }
+        Err(error) => encode_err(format!("invalid score request: {error}")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PipelineRequest {
+    #[serde(default)]
+    streams: Vec<Stream>,
+    #[serde(default)]
+    trust_opts: TrustOptions,
+    #[serde(default)]
+    score_opts: ScoreOptions,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PipelineResponse {
+    picker: RankedPicker,
+    rejected: Vec<Rejection>,
+}
+
+/// One-shot pipeline: parse + trust + score + rank + pick.
+///
+/// Request: `{ "streams": Stream[], "trustOpts": TrustOptions, "scoreOpts": ScoreOptions }`
+/// Response: `{ "picker": RankedPicker, "rejected": Rejection[] }`
+///
+/// # Safety
+/// `ptr`/`len` must describe a valid input buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sworm_run_pipeline(ptr: *const u8, len: usize) -> *mut u8 {
+    let input = unsafe { read_input(ptr, len) };
+    write_output(run_pipeline_impl(&input))
+}
+
+fn run_pipeline_impl(input: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<PipelineRequest>(input) {
+        Ok(request) => {
+            let parsed: Vec<ParsedStream> = request
+                .streams
+                .into_iter()
+                .map(parser::parse_stream)
+                .collect();
+            let trust_result = trust::apply_trust(parsed, &request.trust_opts);
+            let corpus = scoring::compute_corpus_stats(&trust_result.keep, &request.score_opts);
+            let scored: Vec<ScoredStream> = trust_result
+                .keep
+                .into_iter()
+                .map(|stream| scoring::score_stream(stream, &request.score_opts, &corpus))
+                .collect();
+            let picker = scoring::rank_and_pick(
+                scored,
+                &request.score_opts.active_debrids,
+                request.score_opts.respect_addon_order,
+            );
+            encode_ok(PipelineResponse {
+                picker,
+                rejected: trust_result.rejected,
+            })
+        }
+        Err(error) => encode_err(format!("invalid pipeline request: {error}")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn score(text: &str) -> u32 {
-        unsafe { release_score(text.as_ptr(), text.len()) }
-    }
-
-    fn size(text: &str) -> u64 {
-        unsafe { parse_size(text.as_ptr(), text.len()) }
+    fn run_pipeline_json(json: &str) -> serde_json::Value {
+        let bytes = run_pipeline_impl(json.as_bytes());
+        serde_json::from_slice(&bytes).expect("valid envelope")
     }
 
     #[test]
-    fn rejects_remux_and_dts() {
-        assert_eq!(score("Movie.2160p.UHD.BluRay.REMUX.DTS-HD.60 GB"), 0);
-        assert_eq!(score("Movie.1080p.BluRay.DTS.8 GB"), 0);
+    fn pipeline_keeps_a_clean_cached_stream_and_picks_it() {
+        let request = serde_json::json!({
+            "streams": [
+                {
+                    "name": "Torrentio",
+                    "title": "Movie.2020.1080p.WEB-DL.HEVC.DDP5.1.4.2 GB",
+                    "infoHash": "abcdef0123456789abcdef0123456789abcdef01",
+                    "addonId": "torrentio",
+                    "addonName": "Torrentio"
+                }
+            ],
+            "trustOpts": { "kind": "movie", "expectedTitle": "Movie", "expectedYear": 2020 },
+            "scoreOpts": { "activeDebrids": ["tb"] }
+        });
+        let response = run_pipeline_json(&request.to_string());
+        assert_eq!(response["ok"], serde_json::json!(true));
+        assert!(response["value"]["picker"]["primary"].is_object());
+        assert_eq!(response["value"]["rejected"].as_array().unwrap().len(), 0);
     }
 
     #[test]
-    fn rejects_oversized() {
-        assert_eq!(score("Movie.2160p.HEVC.30 GB"), 0);
+    fn pipeline_rejects_a_suspicious_extension() {
+        let request = serde_json::json!({
+            "streams": [
+                { "name": "x", "infoHash": "abcdef", "addonId": "a", "addonName": "A",
+                  "behaviorHints": { "filename": "Setup.exe" } }
+            ],
+            "trustOpts": { "kind": "movie" },
+            "scoreOpts": {}
+        });
+        let response = run_pipeline_json(&request.to_string());
+        assert_eq!(response["ok"], serde_json::json!(true));
+        assert_eq!(response["value"]["rejected"].as_array().unwrap().len(), 1);
     }
 
-    #[test]
-    fn ranks_resolution_and_prefers_hevc() {
-        let plain = score("Movie.2160p.15 GB");
-        let hevc = score("Movie.2160p.HEVC.15 GB");
-        assert!(hevc > plain);
-        assert!(score("Movie.1080p.x264") > 0);
-        assert!(score("Movie.2160p.HEVC") > score("Movie.720p.HEVC"));
-    }
-
-    #[test]
-    fn parses_sizes() {
-        assert_eq!(size("6.73 GB"), (6.73 * (1u64 << 30) as f64) as u64);
-        assert_eq!(size("800 MB"), 800 * (1 << 20));
-        assert_eq!(size("no size"), 0);
-    }
-
-    #[test]
-    fn scores_unknown_as_unknown_not_rejected() {
-        // No tokens and no size is not a *rejection* — it falls back to the
-        // unknown-resolution score (50), matching the backend.
-        assert_eq!(score(""), 50);
-        assert_eq!(score("some unknown release"), 50);
-    }
 }

@@ -37,14 +37,52 @@ fn meta_addon(state: &AppState) -> StremioAddon {
     StremioAddon::new(providers::DEFAULT_META_ADDON, transport)
 }
 
+/// How long to wait for an addon manifest before falling back to the curated
+/// rows, so a slow/unreachable addon can never stall the dashboard.
+const ADDON_MANIFEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// `GET /api/v1/catalogs` — the dashboard shelf definitions.
-pub async fn list() -> Json<Value> {
-    let catalogs: Vec<Value> = CATALOG_ROWS
+///
+/// Begins with the curated Cinemeta rows, then appends the catalogs each
+/// configured addon declares in its manifest (deduplicated by `type` + `id`).
+/// Unreachable or slow addons are skipped, so the curated rows always survive.
+pub async fn list(State(state): State<AppState>) -> Json<Value> {
+    let settings = providers::load_settings(&state.db).await;
+
+    let mut catalogs: Vec<Value> = CATALOG_ROWS
         .iter()
         .map(|(media_type, id, name)| {
-            json!({ "media_type": media_type, "id": id, "name": name })
+            json!({ "media_type": media_type, "id": id, "name": name, "source": "cinemeta" })
         })
         .collect();
+
+    if !settings.stremio_addons.is_empty() {
+        let transport = Arc::new(ReqwestTransport::new(state.http.clone()));
+        for base in &settings.stremio_addons {
+            let addon = StremioAddon::new(base.clone(), transport.clone());
+            let Ok(Ok(resources)) =
+                tokio::time::timeout(ADDON_MANIFEST_TIMEOUT, addon.catalogs()).await
+            else {
+                continue;
+            };
+            for resource in resources {
+                let duplicate = catalogs.iter().any(|existing| {
+                    existing["media_type"].as_str() == Some(resource.media_type.as_str())
+                        && existing["id"].as_str() == Some(resource.id.as_str())
+                });
+                if duplicate {
+                    continue;
+                }
+                catalogs.push(json!({
+                    "media_type": resource.media_type,
+                    "id": resource.id,
+                    "name": resource.name,
+                    "source": addon.name(),
+                }));
+            }
+        }
+    }
+
     Json(json!({ "catalogs": catalogs }))
 }
 
@@ -59,13 +97,39 @@ pub async fn catalog(
     State(state): State<AppState>,
     Path(CatalogPath { media_type, id }): Path<CatalogPath>,
 ) -> AppResult<Json<Value>> {
-    let addon = meta_addon(&state);
-    let metas = addon
-        .catalog(&media_type, &id)
-        .await
-        .map_err(super::streams::map_provider_error)?;
+    let metas = fetch_catalog(&state, &media_type, &id).await?;
     let items: Vec<Value> = metas.iter().map(catalog_item).collect();
     Ok(Json(json!({ "items": items })))
+}
+
+/// Fetch a catalog's items. Prefers the default metadata addon (Cinemeta) and
+/// falls back to the configured addons, which may own addon-generated catalog
+/// rows surfaced by [`list`]. Returns an empty list when nothing answers.
+async fn fetch_catalog(
+    state: &AppState,
+    media_type: &str,
+    id: &str,
+) -> AppResult<Vec<providers::stremio::Meta>> {
+    let transport = Arc::new(ReqwestTransport::new(state.http.clone()));
+
+    let primary = StremioAddon::new(providers::DEFAULT_META_ADDON, transport.clone());
+    if let Ok(metas) = primary.catalog(media_type, id).await
+        && !metas.is_empty()
+    {
+        return Ok(metas);
+    }
+
+    let settings = providers::load_settings(&state.db).await;
+    for base in &settings.stremio_addons {
+        let addon = StremioAddon::new(base.clone(), transport.clone());
+        if let Ok(metas) = addon.catalog(media_type, id).await
+            && !metas.is_empty()
+        {
+            return Ok(metas);
+        }
+    }
+
+    Ok(Vec::new())
 }
 
 /// `GET /api/v1/catalog/{media_type}/{id}/meta` — full meta (+ episodes).

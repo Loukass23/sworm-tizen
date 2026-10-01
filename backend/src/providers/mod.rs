@@ -20,9 +20,9 @@ pub mod torbox;
 pub use anime::{AnimeMetadata, AnimeResolver, MetadataCache};
 pub use stremio::StremioAddon;
 pub use streams::{
-    best_stream, build_target_id, entry_score, lookup_imdb_id, parse_codec, parse_resolution,
-    parse_size_bytes, quality_rank, resolve_query, resolve_target, score_stream, StreamQuery,
-    MAX_STREAM_BYTES, DEFAULT_META_ADDON,
+    build_target_id, debrid_slugs, lookup_imdb_id, rank_entries, resolve_candidates_with_trust,
+    resolve_query, resolve_target, resolve_target_with_trust, score_options, trust_options,
+    StreamQuery, DEFAULT_META_ADDON,
 };
 pub use torbox::TorBox;
 
@@ -32,6 +32,7 @@ use async_trait::async_trait;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sworm_rank_wasm::types::{ScoreOptions, TrustOptions};
 
 use crate::db::Database;
 
@@ -49,6 +50,13 @@ pub struct StreamEntry {
     /// `title`), used for quality/size/codec ranking.
     pub description: Option<String>,
     pub quality: Option<String>,
+    /// Identifier of the addon that produced this entry (e.g. `stremio`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_id: Option<String>,
+    /// Human-readable addon name (e.g. `Torrentio`), used by the ranker to apply
+    /// addon-aware scoring and to report provenance back to the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_name: Option<String>,
 }
 
 impl StreamEntry {
@@ -238,6 +246,13 @@ fn provider_error_from_body(
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &'static str;
+
+    /// Human-readable provider name used for provenance and addon-aware
+    /// ranking. Defaults to [`Provider::id`].
+    fn label(&self) -> String {
+        self.id().to_owned()
+    }
+
     async fn resolve_stream(&self, target_id: &str, media_type: &str) -> ProviderResult<Vec<StreamEntry>>;
 }
 
@@ -266,53 +281,89 @@ impl Resolver {
         Self { providers, debrid }
     }
 
-    pub async fn resolve(&self, target_id: &str, media_type: &str) -> ProviderResult<Vec<ResolvedStream>> {
-        let mut out: Vec<ResolvedStream> = Vec::new();
-        let mut torrents: Vec<StreamEntry> = Vec::new();
+    /// Fan out to every provider concurrently and stamp each entry with its
+    /// addon provenance (id + label) for addon-aware ranking.
+    async fn fetch_entries(&self, target_id: &str, media_type: &str) -> Vec<StreamEntry> {
+        if self.providers.is_empty() {
+            return Vec::new();
+        }
 
+        let mut tasks = tokio::task::JoinSet::new();
         for provider in &self.providers {
-            let entries = match provider.resolve_stream(target_id, media_type).await {
-                Ok(entries) => entries,
-                Err(error) => {
-                    tracing::warn!(provider = provider.id(), "resolve failed: {error}");
-                    continue;
-                }
-            };
+            let provider = provider.clone();
+            let target_id = target_id.to_owned();
+            let media_type = media_type.to_owned();
+            tasks.spawn(async move {
+                let result = provider.resolve_stream(&target_id, &media_type).await;
+                (provider.id(), provider.label(), result)
+            });
+        }
 
-            for entry in entries {
-                if entry.is_direct() {
-                    out.push(ResolvedStream {
-                        url: entry.url.clone().expect("direct entry has a url"),
-                        name: entry.name.clone(),
-                        description: entry.description.clone(),
-                        quality: entry.quality.clone(),
-                        via: provider.id().to_owned(),
-                    });
-                } else if entry.is_torrent() {
-                    torrents.push(entry);
+        let mut entries: Vec<StreamEntry> = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok((id, label, Ok(mut produced))) => {
+                    for entry in &mut produced {
+                        entry.addon_id.get_or_insert_with(|| id.to_owned());
+                        entry.addon_name.get_or_insert_with(|| label.clone());
+                    }
+                    entries.append(&mut produced);
+                }
+                Ok((id, _, Err(error))) => {
+                    tracing::warn!(provider = id, "resolve failed: {error}");
+                }
+                Err(join_error) => {
+                    tracing::warn!("provider task failed: {join_error}");
                 }
             }
         }
+        entries
+    }
 
-        // Drop releases the TV cannot play (Remux/DTS/TrueHD, oversized) and
-        // order the rest so the best candidate is debrided first.
-        torrents.retain(|entry| streams::entry_score(entry).is_some());
-        torrents.sort_by_key(|entry| std::cmp::Reverse(streams::entry_score(entry).unwrap_or(0)));
-        torrents.truncate(MAX_DEBRID_ATTEMPTS);
+    /// Resolve candidates with an explicit trust/score configuration, ranking
+    /// them with the shared harbor-core engine (`sworm-rank-wasm`) and routing
+    /// the best torrent candidates through debrid.
+    pub async fn resolve_ranked(
+        &self,
+        target_id: &str,
+        media_type: &str,
+        trust_opts: &TrustOptions,
+        score_opts: &ScoreOptions,
+    ) -> ProviderResult<Vec<ResolvedStream>> {
+        let entries = self.fetch_entries(target_id, media_type).await;
+        let ranked = streams::rank_entries(entries, trust_opts, score_opts);
 
+        let mut out: Vec<ResolvedStream> = Vec::new();
         let mut last_debrid_error: Option<ProviderError> = None;
-        for entry in torrents {
-            match self.debrid.resolve(&entry).await {
-                Ok(url) => out.push(ResolvedStream {
-                    url,
+        let mut debrid_attempts = 0usize;
+
+        for entry in ranked {
+            if entry.is_direct() {
+                out.push(ResolvedStream {
+                    url: entry.url.clone().expect("direct entry has a url"),
                     name: entry.name.clone(),
                     description: entry.description.clone(),
                     quality: entry.quality.clone(),
-                    via: self.debrid.id().to_owned(),
-                }),
-                Err(error) => {
-                    tracing::warn!("debrid resolve failed: {error}");
-                    last_debrid_error = Some(error);
+                    via: entry
+                        .addon_name
+                        .clone()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| "stremio".to_owned()),
+                });
+            } else if entry.is_torrent() && debrid_attempts < MAX_DEBRID_ATTEMPTS {
+                debrid_attempts += 1;
+                match self.debrid.resolve(&entry).await {
+                    Ok(url) => out.push(ResolvedStream {
+                        url,
+                        name: entry.name.clone(),
+                        description: entry.description.clone(),
+                        quality: entry.quality.clone(),
+                        via: self.debrid.id().to_owned(),
+                    }),
+                    Err(error) => {
+                        tracing::warn!("debrid resolve failed: {error}");
+                        last_debrid_error = Some(error);
+                    }
                 }
             }
         }
@@ -326,6 +377,18 @@ impl Resolver {
         }
 
         Ok(out)
+    }
+
+    /// Resolve using the default trust/score configuration for `media_type`.
+    pub async fn resolve(
+        &self,
+        target_id: &str,
+        media_type: &str,
+    ) -> ProviderResult<Vec<ResolvedStream>> {
+        let trust_opts = streams::trust_options(media_type, None, None, None, None);
+        let score_opts = streams::score_options(streams::debrid_slugs(self.debrid.id()));
+        self.resolve_ranked(target_id, media_type, &trust_opts, &score_opts)
+            .await
     }
 }
 

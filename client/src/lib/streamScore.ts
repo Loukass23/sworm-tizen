@@ -1,48 +1,197 @@
 import rankWasmUrl from "@/wasm/rank.wasm?url"
 
 /**
- * Client-side release-metadata ranker backed by a WebAssembly module
- * (`modules/rank-wasm`), with a pure-JS fallback so the feature degrades
- * gracefully if the module cannot be loaded (e.g. an exotic runtime).
+ * On-device stream ranking engine backed by WebAssembly (`modules/rank-wasm`,
+ * ported from `harbor-core`). Exposes the parse -> trust -> score -> rank
+ * pipeline over a dependency-free JSON ABI so the server (`sworm-rank-wasm`
+ * rlib) and the browser run identical logic.
  *
- * The WASM module uses a trivial numeric ABI: the caller writes UTF-8 into the
- * exported linear memory at offset 0 and reads the numeric result. No
- * `wasm-bindgen` glue is required, and it needs no Samsung Emscripten toolchain
- * because Tizen 9.0's web engine is Chromium M120.
+ * The WASM module uses a dependency-free JSON ABI: the caller writes a UTF-8
+ * JSON request into the exported linear memory (via `sworm_alloc`), invokes an
+ * export, then reads a length-prefixed JSON response. No `wasm-bindgen` glue is
+ * required, so it builds with a plain `wasm32-unknown-unknown` target.
+ *
+ * The host must supply the `env.sworm_now_ms` import (the module has no clock).
  */
+
+// ---------------------------------------------------------------------------
+// Input types (mirror harbor-core's `Stream` / options; camelCase on the wire)
+// ---------------------------------------------------------------------------
+
+/** A raw addon `Stream`, before parsing. Unknown keys are preserved. */
+export interface RawStream {
+  name?: string
+  title?: string
+  description?: string
+  infoHash?: string
+  fileIdx?: number
+  url?: string
+  ytId?: string
+  externalUrl?: string
+  behaviorHints?: Record<string, unknown>
+  sources?: string[]
+  availability?: number
+  addonId?: string
+  addonName?: string
+  addonPriority?: number
+  addonReturnIdx?: number
+  subtitles?: unknown[]
+  contributors?: unknown[]
+  [key: string]: unknown
+}
+
+export interface TrustOptions {
+  kind?: string
+  expectedTitle?: string
+  expectedYear?: number
+  expectedSeason?: number
+  expectedEpisode?: number
+  releaseDate?: string
+  allowSeasonPacks?: boolean
+  allowCam?: boolean
+  allowSizeOutliers?: boolean
+  strict?: boolean
+  disabled?: boolean
+  preferredLanguages?: string[]
+  preferredAudioLangs?: string[]
+  requirePreferredLanguage?: boolean
+  isAnime?: boolean
+}
+
+export interface ScoreOptions {
+  activeDebrids?: string[]
+  preferredLanguages?: string[]
+  releaseDate?: string
+  mediaKind?: string
+  runtimeMinutes?: number
+  inTheaters?: boolean
+  respectAddonOrder?: boolean
+  preferredReleaseGroup?: string
+  bandwidthMbps?: number
+  preferSingleAudioTrack?: boolean
+  preferAddonId?: string
+}
+
+// ---------------------------------------------------------------------------
+// Output types (flat — `ScoredStream`/`ParsedStream` use serde `flatten`)
+// ---------------------------------------------------------------------------
+
+export type Resolution = "4K" | "1080p" | "720p" | "480p" | "SD"
+
+export type Tier = "4K_DV" | "4K_HDR" | "4K" | "1080p_HDR" | "1080p" | "720p" | "SD" | "ROUGH"
+
+export interface ParsedStream extends RawStream {
+  parsedTitle: string
+  episodeTitle?: string
+  resolution: Resolution
+  hdrFormat?: string
+  codec: string
+  source: string
+  audio: { codec: string; channels: number; bitDepth?: number }
+  audioLanguages: string[]
+  size?: number
+  seeders?: number
+  cached: Record<string, boolean>
+  inLibrary: Record<string, boolean>
+  container?: string
+  releaseGroup?: string
+  releaseGroupNormalized?: string
+  remux: boolean
+  edition?: string
+  year?: number
+  yearRange?: [number, number]
+  season?: number
+  episode?: number
+  seasonPack: boolean
+  discIndex?: number
+  repackIteration: number
+  proper: boolean
+  hardcoded: boolean
+  animeHash?: string
+  scamScore: number
+}
+
+export interface ScoreReason {
+  signal: string
+  delta: number
+}
+
+export interface ScoredStream extends ParsedStream {
+  score: number
+  reasons: ScoreReason[]
+  tier: Tier
+}
+
+export interface RankedPicker {
+  primary: ScoredStream | null
+  byTier: Record<string, ScoredStream>
+  all: ScoredStream[]
+}
+
+export interface Rejection {
+  stream: ParsedStream
+  reason: string
+}
+
+export interface TrustResult {
+  keep: ParsedStream[]
+  rejected: Rejection[]
+}
+
+export interface CorpusStats {
+  daysSinceRelease?: number
+  trustedTrackedFraction: number
+  theaterCaptureFraction: number
+  webishFraction: number
+  trustedTrackedCount: number
+  medianSize?: number
+  p90Size?: number
+  p10Seeders?: number
+  p90Seeders?: number
+}
+
+export interface PipelineResult {
+  picker: RankedPicker
+  rejected: Rejection[]
+}
+
+// ---------------------------------------------------------------------------
+// WASM instance + raw ABI plumbing
+// ---------------------------------------------------------------------------
 
 interface RankExports {
   memory: WebAssembly.Memory
-  release_score: (ptr: number, len: number) => number
-  parse_size: (ptr: number, len: number) => number
+  sworm_alloc: (len: number) => number
+  sworm_dealloc: (ptr: number, len: number) => void
+  sworm_parse_streams: (ptr: number, len: number) => number
+  sworm_apply_trust: (ptr: number, len: number) => number
+  sworm_compute_corpus_stats: (ptr: number, len: number) => number
+  sworm_score_stream: (ptr: number, len: number) => number
+  sworm_run_pipeline: (ptr: number, len: number) => number
 }
 
-interface Ranker {
-  score: (text: string) => number
-  parseSize: (text: string) => number
+interface Envelope<T> {
+  ok: boolean
+  value?: T
+  error?: string
 }
 
-let instancePromise: Promise<Ranker | null> | null = null
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
 
-function loadInstance(): Promise<Ranker | null> {
+let instancePromise: Promise<RankExports | null> | null = null
+
+function loadInstance(): Promise<RankExports | null> {
   if (!instancePromise) {
     instancePromise = (async () => {
       try {
         const response = await fetch(rankWasmUrl)
         const bytes = await response.arrayBuffer()
-        const { instance } = await WebAssembly.instantiate(bytes, {})
-        const exports = instance.exports as unknown as RankExports
-        const encoder = new TextEncoder()
-        const call = (fn: (ptr: number, len: number) => number, text: string) => {
-          const memory = new Uint8Array(exports.memory.buffer)
-          const encoded = encoder.encode(text)
-          memory.set(encoded, 0)
-          return fn(0, encoded.length)
-        }
-        return {
-          score: (text) => call(exports.release_score, text),
-          parseSize: (text) => Number(call(exports.parse_size, text)),
-        }
+        const { instance } = await WebAssembly.instantiate(bytes, {
+          // The module has no clock on `wasm32-unknown-unknown`; supply it here.
+          env: { sworm_now_ms: () => Date.now() },
+        })
+        return instance.exports as unknown as RankExports
       } catch {
         return null
       }
@@ -51,67 +200,94 @@ function loadInstance(): Promise<Ranker | null> {
   return instancePromise
 }
 
-// --- JS fallback (mirrors the WASM ranker) ------------------------------
+/** Marshal a JSON request through an export and unwrap the response envelope. */
+function callJson<T>(
+  exports: RankExports,
+  fn: (ptr: number, len: number) => number,
+  payload: unknown,
+): T {
+  const encoded = encoder.encode(JSON.stringify(payload))
+  const allocLen = Math.max(encoded.length, 1)
+  const inPtr = exports.sworm_alloc(allocLen)
+  new Uint8Array(exports.memory.buffer, inPtr, encoded.length).set(encoded)
+  const outPtr = fn(inPtr, encoded.length)
+  exports.sworm_dealloc(inPtr, allocLen)
 
-const MAX_STREAM_BYTES = 25 * (1 << 30)
+  // Response frame: u32_le(payload_len) || payload. Re-read the buffer after
+  // every call because wasm memory may have grown (detaching prior views).
+  const outLen = new DataView(exports.memory.buffer, outPtr, 4).getUint32(0, true)
+  const text = decoder.decode(new Uint8Array(exports.memory.buffer, outPtr + 4, outLen))
+  exports.sworm_dealloc(outPtr, outLen + 4)
 
-function fallbackScore(text: string): number {
-  const lower = text.toLowerCase()
-  for (const token of ["remux", "dts", "truehd", "true-hd"]) {
-    if (lower.includes(token)) return 0
-  }
-  if (fallbackSize(text) > MAX_STREAM_BYTES) return 0
-
-  const resolution = lower.includes("2160p") || lower.includes("4k") || lower.includes("uhd")
-    ? 400
-    : lower.includes("1080p")
-      ? 300
-      : lower.includes("720p")
-        ? 200
-        : lower.includes("480p")
-          ? 100
-          : 50
-
-  let score = resolution
-  for (const token of ["hevc", "h.265", "h265", "x265", "eac3", "ddp", "ac3", "dolby digital plus"]) {
-    if (lower.includes(token)) score += 10
-  }
-  return score
+  const envelope = JSON.parse(text) as Envelope<T>
+  if (!envelope.ok) throw new Error(envelope.error ?? "rank-wasm error")
+  return envelope.value as T
 }
 
-function fallbackSize(text: string): number {
-  const lower = text.toLowerCase()
-  const units: Array<[string, number]> = [
-    ["tb", 1 << 40],
-    ["tib", 1 << 40],
-    ["gb", 1 << 30],
-    ["gib", 1 << 30],
-    ["mb", 1 << 20],
-    ["mib", 1 << 20],
-    ["kb", 1 << 10],
-    ["kib", 1 << 10],
-  ]
-  let best = 0
-  const matches = lower.matchAll(/(\d+(?:\.\d+)?)\s*(tb|tib|gb|gib|mb|mib|kb|kib)/g)
-  for (const match of matches) {
-    const value = Number.parseFloat(match[1])
-    const unit = units.find(([token]) => token === match[2])?.[1] ?? 1
-    const size = Math.round(value * unit)
-    if (size > best) best = size
-  }
-  return best
+async function requireInstance(): Promise<RankExports> {
+  const exports = await loadInstance()
+  if (!exports) throw new Error("rank-wasm module unavailable")
+  return exports
 }
 
-/** Compatibility score (0 = rejected) for a release string, via WASM. */
-export async function releaseScore(text: string): Promise<number> {
-  const instance = await loadInstance()
-  if (instance) return instance.score(text)
-  return fallbackScore(text)
+// ---------------------------------------------------------------------------
+// Pipeline API (parse -> trust -> score -> rank)
+// ---------------------------------------------------------------------------
+
+/** Parse raw addon streams into parsed streams (resolution, codec, size, …). */
+export async function parseStreams(streams: RawStream[]): Promise<ParsedStream[]> {
+  const exports = await requireInstance()
+  return callJson<ParsedStream[]>(exports, exports.sworm_parse_streams, streams)
 }
 
-/** Largest human-readable size in bytes for a release string, via WASM. */
-export async function releaseSizeBytes(text: string): Promise<number> {
-  const instance = await loadInstance()
-  if (instance) return instance.parseSize(text)
-  return fallbackSize(text)
+/** Filter parsed streams through the trust (scam) gate. */
+export async function applyTrust(
+  streams: ParsedStream[],
+  opts: TrustOptions = {},
+): Promise<TrustResult> {
+  const exports = await requireInstance()
+  return callJson<TrustResult>(exports, exports.sworm_apply_trust, { streams, opts })
 }
+
+/** Compute corpus-wide statistics needed to score individual streams. */
+export async function computeCorpusStats(
+  streams: ParsedStream[],
+  opts: ScoreOptions = {},
+): Promise<CorpusStats> {
+  const exports = await requireInstance()
+  return callJson<CorpusStats>(exports, exports.sworm_compute_corpus_stats, { streams, opts })
+}
+
+/** Score one parsed stream given options + optional corpus stats. */
+export async function scoreStream(
+  parsed: ParsedStream,
+  opts: ScoreOptions = {},
+  corpus?: CorpusStats,
+): Promise<ScoredStream> {
+  const exports = await requireInstance()
+  return callJson<ScoredStream>(exports, exports.sworm_score_stream, { parsed, opts, corpus })
+}
+
+/**
+ * One-shot pipeline: parse + trust + score + rank + pick. Pass raw addon
+ * streams in, get a ranked picker (with `primary`, `byTier` and `all`) plus the
+ * list of trust-rejected streams out — all off the UI thread.
+ */
+export async function rankStreams(
+  streams: RawStream[],
+  opts: { trust?: TrustOptions; score?: ScoreOptions } = {},
+): Promise<PipelineResult> {
+  const exports = await requireInstance()
+  return callJson<PipelineResult>(exports, exports.sworm_run_pipeline, {
+    streams,
+    trustOpts: opts.trust ?? {},
+    scoreOpts: opts.score ?? {},
+  })
+}
+
+/** Whether the WebAssembly ranker loaded successfully. */
+export async function isRankWasmAvailable(): Promise<boolean> {
+  return (await loadInstance()) != null
+}
+
+

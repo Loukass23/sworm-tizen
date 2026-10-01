@@ -25,7 +25,7 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 | --------- | --------------------- | ------------------------------------------------------------------- |
 | Backend   | `backend/`            | Rust, Axum, Tokio, Tower-HTTP, SQLite (`rusqlite`, WAL)             |
 | Client    | `client/`             | React 19, Vite, TypeScript, Tailwind v4, custom spatial navigation |
-| Modules   | `modules/`            | sidecar extensibility — `rank-wasm` (WASM stream-scorer spike)      |
+| Modules   | `modules/`            | shared ranking engine — `rank-wasm` (Rust rlib + WASM)             |
 
 ---
 
@@ -44,6 +44,7 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 - `GET /catalogs`, `GET /catalog/{type}/{id}`, `GET /catalog/{type}/{id}/meta` — Cinemeta catalog rows and series meta (episode list).
 - `GET /catalog/search?q=` — free-text title search across movies and series (exact-title ranked).
 - `POST /catalog/stream` — resolve a catalog item (by IMDb id) to a playable direct URL.
+- `POST /streams/candidates` — the ranked candidate list for a target (powers the player's stream picker).
 - `GET /clientlog` — client-side error beacon, surfaced in the backend log (on-device diagnostics).
 - `GET /media/*path` — hardened byte-range streaming (no buffering, CPU ≈ 0).
 
@@ -56,17 +57,19 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 **Decoupled player**
 
 - `MediaSurface` exposes `play` / `pause` / `seek` / `setSource` via an imperative handle; the OSD is fully separate. Primary engine is HTML5 `<video>`; on Tizen it swaps to native `<object type="application/avplayer">`.
-- Focusable OSD (Back / Play-Pause / Info / Audio + a scrub bar that owns Left/Right seeking); the stream-info overlay shows a WASM-computed "Compatibility" score.
+- Focusable OSD (Back / Play-Pause / Streams / Info / Audio + a scrub bar that owns Left/Right seeking); the stream-info overlay shows a WASM-computed "Compatibility" score.
+- A **stream picker** (`StreamPicker.tsx`) ranks the backend's candidates with the shared WASM engine and switches the AVPlay source in place, resuming at the current position.
 
 **Provider engine** (`backend/src/providers/`)
 
-- `Provider` + `DebridProvider` traits, a Stremio addon-protocol consumer (AIOStreams-compatible), a TorBox debrid client, and a `Resolver` that routes torrents → debrid → direct HTTPS URL.
-- Cinemeta is the default metadata addon and now also drives dashboard catalogs and free-text search.
+- `Provider` + `DebridProvider` traits, a Stremio addon-protocol consumer (AIOStreams-compatible), a TorBox debrid client, and a `Resolver` that fans out to addons concurrently and routes torrents → debrid → direct HTTPS URL.
+- Candidate streams are ranked by the shared `sworm-rank-wasm` engine (Harbor's parse → trust → score → rank), so the server and the TV score releases identically.
+- Cinemeta is the default metadata addon and drives dashboard catalogs and free-text search; addons' own declared catalogs are merged into the dashboard.
 - Anime metadata resolver (Jikan) with absolute↔season episode normalization and SQLite caching.
 
-**WebAssembly spike**
+**WebAssembly ranking engine**
 
-- `modules/rank-wasm` — a dependency-free Rust crate compiled to `wasm32-unknown-unknown` that scores torrent release strings on-device; loaded by `client/src/lib/streamScore.ts` (with a JS fallback) and surfaced as a "Compatibility" row in the info overlay. See `docs/wasm-investigation.md` for the full findings and recommendation.
+- `modules/rank-wasm` — a port of Harbor's `harbor-core` (parse → trust → score → rank) with a dependency-free JSON ABI. It is consumed **twice**: natively by the backend (as an rlib) and in the browser via `client/src/lib/streamScore.ts` (`rankStreams` / `parseStreams` / `applyTrust` / …). Powers the stream picker's tier/quality ordering and the info overlay's "Compatibility" row. See `docs/wasm-investigation.md`.
 
 **Tizen / Smart Hub**
 
@@ -85,7 +88,7 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 - **Node.js ≥ 22** and **pnpm** (`corepack enable` recommended; pinned to `pnpm@10.22.0`).
 - **Rust** (stable; `cargo` + a C compiler for bundled SQLite).
 - **Tizen Studio** (with `tizen` CLI + a signing profile) — only for TV packaging.
-- **WebAssembly** — optional; only needed to rebuild the `rank-wasm` spike: `rustup target add wasm32-unknown-unknown` (no `wasm-bindgen` toolchain required).
+- **WebAssembly** — optional; only needed to rebuild the `rank-wasm` engine: `rustup target add wasm32-unknown-unknown` (no `wasm-bindgen` toolchain required).
 
 ---
 
@@ -156,6 +159,35 @@ pnpm package:zip      # unsigned .wgt archive (no Tizen CLI required)
 ```
 
 `config.xml` already carries the deep-link privilege (`application.launch`), AVPlay privilege, and the Smart Hub `use.preview` metadata pointing at `http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json`.
+
+### Deploying to TV / Emulator
+
+Automated one-command deploy (builds, packages, installs to device, and launches):
+
+```bash
+# Auto-detects connected TV or running emulator
+pnpm deploy:tizen
+
+# Specify a target device explicitly (IP:port or serial)
+pnpm deploy:tizen --target 192.168.178.26:26101
+
+# Deploy with a specific Samsung signing profile
+pnpm deploy:tizen --profile MySamsungProfile
+
+# Fast redeploy without rebuilding if .wgt is already built
+pnpm deploy:tizen --skip-build --skip-package
+
+# Launch, reinstall, or follow device logs
+pnpm launch:tizen
+pnpm reinstall:tizen
+pnpm deploy:tizen --logs
+```
+
+> **Note on Physical Samsung TVs**: Physical TVs require a Samsung Certificate Profile (not a generic Tizen SDK cert) and the TV's DUID registered in the distributor certificate.
+> 1. In **Certificate Manager** (`C:\tizen-studio\tools\certificate-manager\certificate-manager.exe`), create a profile with type **Samsung > TV** and sign in with a Samsung Developer account.
+> 2. Add your TV's DUID to the Distributor Certificate.
+> 3. In **Device Manager** (`C:\tizen-studio\tools\device-manager\bin\device-manager.exe`), right-click the TV and select **Permit to install applications**.
+> 4. Deploy: `pnpm deploy:tizen --profile <YourSamsungProfileName>`.
 
 ### Debug helper
 

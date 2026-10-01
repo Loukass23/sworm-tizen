@@ -30,7 +30,9 @@ RUN apt-get update \
 
 COPY Cargo.toml Cargo.lock ./
 COPY backend ./backend
-RUN cargo build --release
+# The backend links the shared `sworm-rank-wasm` rlib (a workspace member).
+COPY modules ./modules
+RUN cargo build --release --bin sworm-backend
 
 # ---------------------------------------------------------------------------
 # Stage 3 — Minimal runtime image

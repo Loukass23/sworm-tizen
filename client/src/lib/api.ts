@@ -173,6 +173,9 @@ export function playableFromDetail(detail: MediaDetail): Playable {
     detail.kind === "episode" && detail.series_title
       ? `${detail.series_title} · S${detail.season_number ?? "?"} E${detail.episode_number ?? "?"}`
       : detail.title
+  // Episodes resolve by series title (the backend searches metadata by title).
+  const lookupTitle =
+    detail.kind === "episode" && detail.series_title ? detail.series_title : detail.title
   return {
     key: `media:${detail.id}`,
     title,
@@ -183,6 +186,14 @@ export function playableFromDetail(detail: MediaDetail): Playable {
     media_id: detail.id,
     resume: detail.resume,
     catalog: null,
+    target: {
+      title: lookupTitle,
+      year: detail.year,
+      media_type: detail.kind === "episode" ? "series" : "movie",
+      season: detail.season_number,
+      episode: detail.episode_number,
+      imdb_id: null,
+    },
   }
 }
 
@@ -263,6 +274,50 @@ export interface Playable {
   media_id: number | null
   resume: Progress | null
   catalog: CatalogProgressTarget | null
+  /**
+   * Stream-resolution target for the picker. Catalog items can derive this from
+   * `catalog`; library items carry it directly (built from the media detail).
+   */
+  target?: PlayableTarget | null
+}
+
+/** Identity needed to resolve a ranked list of stream candidates. */
+export interface PlayableTarget {
+  title: string
+  year: number | null
+  media_type: "movie" | "series"
+  season: number | null
+  episode: number | null
+  imdb_id: string | null
+}
+
+export interface CandidatesInput {
+  title?: string | null
+  year?: number | null
+  media_type: "movie" | "series"
+  season?: number | null
+  episode?: number | null
+  imdb_id?: string | null
+}
+
+/** One ranked, playable stream candidate for the stream picker. */
+export interface StreamCandidate {
+  url: string
+  name: string | null
+  description: string | null
+  quality: string | null
+  via: string
+}
+
+/** Fetch the ranked candidate list for a target (best-first). */
+export async function fetchStreamCandidates(
+  input: CandidatesInput,
+): Promise<StreamCandidate[]> {
+  const result = await requestPost<{ streams: StreamCandidate[] }>(
+    `${BASE_URL}/api/v1/streams/candidates`,
+    input,
+  )
+  return result.streams
 }
 
 export async function fetchCatalogs(): Promise<CatalogEntry[]> {

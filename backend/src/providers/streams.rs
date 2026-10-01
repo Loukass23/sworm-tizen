@@ -14,6 +14,9 @@
 
 use std::sync::Arc;
 
+use sworm_rank_wasm::types::{ScoreOptions, ScoredStream, Stream, TrustOptions};
+use sworm_rank_wasm::{parser, scoring, trust};
+
 use super::stremio::{best_match, StremioAddon};
 use super::{DebridProvider, Provider, ResolvedStream, Resolver, StreamEntry};
 
@@ -51,209 +54,119 @@ pub fn build_target_id(
     imdb.to_owned()
 }
 
-/// Higher is better. Unknown qualities rank below every known one.
-pub fn quality_rank(quality: Option<&str>) -> u8 {
-    match quality {
-        Some("4K") => 40,
-        Some("1080p") => 30,
-        Some("720p") => 20,
-        Some("480p") => 10,
-        _ => 0,
-    }
-}
+// ---------------------------------------------------------------------------
+// Harbor-core ranking (shared with the client via `sworm-rank-wasm`)
+// ---------------------------------------------------------------------------
 
-/// Largest release we will hand to the TV. Remuxes routinely exceed 50–80 GB;
-/// on residential Wi-Fi they stall AVPlay long before finishing the buffer.
-pub const MAX_STREAM_BYTES: u64 = 25 * (1 << 30);
-
-/// Audio/video features that modern Samsung TVs (this is a Tizen 9.0 panel)
-/// cannot decode in the player path. Applied case-insensitively.
-const REJECTED_TOKENS: &[&str] = &["remux", "dts", "truehd", "true-hd"];
-
-/// Codecs/containers the TV handles natively; each earns a small bonus so a
-/// well-encoded release outranks a same-resolution one with an unknown codec.
-const PREFERRED_TOKENS: &[&str] = &[
-    "hevc", "h.265", "h265", "x265", "eac3", "ddp", "ac3", "dolby digital plus",
-];
-
-/// Combine the fields that may carry release metadata into one lowercased blob.
-fn stream_text(name: Option<&str>, description: Option<&str>, quality: Option<&str>) -> String {
-    format!(
-        "{} {} {}",
-        name.unwrap_or(""),
-        description.unwrap_or(""),
-        quality.unwrap_or("")
-    )
-    .to_lowercase()
-}
-
-/// Parse a human-readable size (`6.73 GB`, `1.2 GiB`, `800 MB`) into bytes.
+/// Build trust options for the shared trust gate from a resolve target.
 ///
-/// Torrent release names use binary units interchangeably with their decimal
-/// spelling, so `GB`/`GiB` are both treated as 2^30. Returns the largest size
-/// found, or `None` when the text carries no size.
-pub fn parse_size_bytes(text: &str) -> Option<u64> {
-    const UNITS: &[(&str, u64)] = &[
-        ("tb", 1 << 40),
-        ("tib", 1 << 40),
-        ("gb", 1 << 30),
-        ("gib", 1 << 30),
-        ("mb", 1 << 20),
-        ("mib", 1 << 20),
-        ("kb", 1 << 10),
-        ("kib", 1 << 10),
-    ];
-
-    let lower = text.to_lowercase();
-    let bytes = lower.as_bytes();
-    let mut best: Option<u64> = None;
-    let mut i = 0;
-
-    while i < bytes.len() {
-        if !bytes[i].is_ascii_digit() {
-            i += 1;
-            continue;
-        }
-
-        let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-        }
-        let number: String = lower[start..i].to_owned();
-
-        let mut j = i;
-        while j < bytes.len() && bytes[j] == b' ' {
-            j += 1;
-        }
-        if let Some((_, multiplier)) = UNITS.iter().find(|(unit, _)| lower[j..].starts_with(unit))
-            && let Ok(value) = number.parse::<f64>()
-        {
-            let size = (value * *multiplier as f64) as u64;
-            if best.is_none_or(|current| size > current) {
-                best = Some(size);
-            }
-        }
+/// The backend is deliberately conservative: the scam/size/placeholder filters
+/// apply, but `strict` title/season/episode matching is left off so imperfect
+/// addon metadata never drops a legitimately playable stream.
+pub fn trust_options(
+    media_type: &str,
+    title: Option<&str>,
+    year: Option<i64>,
+    season: Option<i64>,
+    episode: Option<i64>,
+) -> TrustOptions {
+    TrustOptions {
+        kind: Some(media_type.to_owned()),
+        expected_title: title
+            .map(str::to_owned)
+            .filter(|value| !value.trim().is_empty()),
+        expected_year: year.and_then(|value| u16::try_from(value).ok()),
+        expected_season: season.and_then(|value| i32::try_from(value).ok()),
+        expected_episode: episode.and_then(|value| i32::try_from(value).ok()),
+        strict: false,
+        ..TrustOptions::default()
     }
-
-    best
 }
 
-/// Detect the video codec named in free-text release metadata, if any.
+/// Build score options for the shared ranker.
+pub fn score_options(active_debrids: Vec<String>) -> ScoreOptions {
+    ScoreOptions {
+        active_debrids,
+        ..ScoreOptions::default()
+    }
+}
+
+/// Map a Sworm debrid provider id onto Harbor's `DebridSlug` used by the ranker.
+pub fn debrid_slugs(id: &str) -> Vec<String> {
+    match id {
+        "torbox" => vec!["tb".to_owned()],
+        "realdebrid" => vec!["rd".to_owned()],
+        "alldebrid" => vec!["ad".to_owned()],
+        "premiumize" => vec!["pm".to_owned()],
+        "debridlink" => vec!["dl".to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+fn is_cached(stream: &ScoredStream, active_debrids: &[String]) -> bool {
+    active_debrids
+        .iter()
+        .any(|slug| stream.parsed.cached.get(slug).copied().unwrap_or(false))
+}
+
+/// Parse + trust-filter + score + rank candidate entries with the shared
+/// harbor-core engine, returning the survivors in best-first order.
 ///
-/// Order matters: `hevc`/`h265` are checked before the generic `h.264`/`avc`
-/// family so a `H.265` tag is never mistaken for H.264.
-pub fn parse_codec(text: &str) -> Option<&'static str> {
-    const CODECS: &[(&str, &str)] = &[
-        ("av1", "AV1"),
-        ("hevc", "HEVC"),
-        ("h.265", "HEVC"),
-        ("h265", "HEVC"),
-        ("x265", "HEVC"),
-        ("h.264", "H.264"),
-        ("h264", "H.264"),
-        ("x264", "H.264"),
-        ("avc", "H.264"),
-        ("vp9", "VP9"),
-        ("mpeg2", "MPEG-2"),
-    ];
-
-    let lower = text.to_lowercase();
-    CODECS
+/// Entry order is preserved across the round trip via the ranker's
+/// `addon_return_idx`, so the caller gets the original [`StreamEntry`]s back.
+pub fn rank_entries(
+    entries: Vec<StreamEntry>,
+    trust_opts: &TrustOptions,
+    score_opts: &ScoreOptions,
+) -> Vec<StreamEntry> {
+    let raw: Vec<Stream> = entries
         .iter()
-        .find(|(token, _)| lower.contains(token))
-        .map(|(_, name)| *name)
-}
+        .enumerate()
+        .map(|(index, entry)| Stream {
+            name: entry.name.clone(),
+            title: entry.description.clone(),
+            description: entry.description.clone(),
+            info_hash: entry.info_hash.clone(),
+            url: entry.url.clone(),
+            addon_id: entry.addon_id.clone().unwrap_or_default(),
+            addon_name: entry.addon_name.clone().unwrap_or_default(),
+            addon_return_idx: Some(index as u32),
+            ..Stream::default()
+        })
+        .collect();
 
-/// Detect a resolution token in free-text release metadata, normalized to the
-/// panel's conventional labels (`2160p`, `1080p`, `720p`, `480p`).
-pub fn parse_resolution(text: &str) -> Option<&'static str> {
-    let lower = text.to_lowercase();
-    if lower.contains("2160p") || lower.contains("4k") || lower.contains("uhd") {
-        Some("2160p")
-    } else if lower.contains("1080p") {
-        Some("1080p")
-    } else if lower.contains("720p") {
-        Some("720p")
-    } else if lower.contains("480p") {
-        Some("480p")
-    } else {
-        None
-    }
-}
+    let parsed = raw.into_iter().map(parser::parse_stream).collect();
+    let trust_result = trust::apply_trust(parsed, trust_opts);
+    let corpus = scoring::compute_corpus_stats(&trust_result.keep, score_opts);
+    let scored = trust_result
+        .keep
+        .into_iter()
+        .map(|parsed| scoring::score_stream(parsed, score_opts, &corpus))
+        .collect();
 
-/// Score a candidate release for this TV, or `None` when it must be rejected.
-/// Order of operations: hard rejects (unsupported codecs, oversized) first,
-/// then a score dominated by resolution with small bonuses for natively
-/// supported codecs.
-pub fn score_stream(
-    name: Option<&str>,
-    description: Option<&str>,
-    quality: Option<&str>,
-) -> Option<u32> {
-    let text = stream_text(name, description, quality);
-
-    if REJECTED_TOKENS.iter().any(|token| text.contains(token)) {
-        return None;
-    }
-    if let Some(size) = parse_size_bytes(&text)
-        && size > MAX_STREAM_BYTES
-    {
-        return None;
-    }
-
-    let mut score = resolution_rank(&text, quality);
-    for token in PREFERRED_TOKENS {
-        if text.contains(token) {
-            score += 10;
-        }
-    }
-    Some(score)
-}
-
-/// Score a raw candidate before debrid, so only the best are attempted.
-pub fn entry_score(entry: &StreamEntry) -> Option<u32> {
-    score_stream(
-        entry.name.as_deref(),
-        entry.description.as_deref(),
-        entry.quality.as_deref(),
+    let mut ranked = scoring::rank_and_pick(
+        scored,
+        &score_opts.active_debrids,
+        score_opts.respect_addon_order,
     )
-}
+    .all;
 
-fn resolved_score(stream: &ResolvedStream) -> Option<u32> {
-    score_stream(
-        stream.name.as_deref(),
-        stream.description.as_deref(),
-        stream.quality.as_deref(),
-    )
-}
+    // Best-first for the caller: cached releases first (they resolve instantly),
+    // then by score. Mirrors the ranker's own preference without relying on
+    // addon priority, which Sworm does not set.
+    ranked.sort_by(|a, b| {
+        let cached_a = is_cached(a, &score_opts.active_debrids);
+        let cached_b = is_cached(b, &score_opts.active_debrids);
+        cached_b.cmp(&cached_a).then_with(|| b.score.total_cmp(&a.score))
+    });
 
-/// Prefer 4K/2160p, then 1080p, 720p, 480p; fall back to the normalized
-/// `quality` field when the free-text release name does not name a resolution.
-fn resolution_rank(text: &str, quality: Option<&str>) -> u32 {
-    if text.contains("2160p") || text.contains("4k") || text.contains("uhd") {
-        400
-    } else if text.contains("1080p") {
-        300
-    } else if text.contains("720p") {
-        200
-    } else if text.contains("480p") {
-        100
-    } else {
-        match quality_rank(quality) {
-            rank if rank > 0 => rank as u32 * 10,
-            _ => 50,
-        }
-    }
-}
-
-/// Pick the best resolved stream for the TV, discarding anything rejected by
-/// [`score_stream`].
-pub fn best_stream(streams: &[ResolvedStream]) -> Option<&ResolvedStream> {
-    streams
-        .iter()
-        .filter_map(|stream| resolved_score(stream).map(|score| (score, stream)))
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, stream)| stream)
+    ranked
+        .into_iter()
+        .filter_map(|stream| {
+            let index = stream.parsed.stream.addon_return_idx? as usize;
+            entries.get(index).cloned()
+        })
+        .collect()
 }
 
 /// Resolve an IMDb id by searching the metadata addons for `title` (+year).
@@ -283,15 +196,39 @@ pub async fn lookup_imdb_id(
 }
 
 /// Query the stream addons (with debrid fallback) for a target id and return
-/// the best playable URL.
+/// the best playable URL, using the default trust/score configuration.
 pub async fn resolve_target(
     stream_addons: &[StremioAddon],
     debrid: Arc<dyn DebridProvider>,
     target_id: &str,
     media_type: &str,
 ) -> Option<ResolvedStream> {
+    let trust_opts = trust_options(media_type, None, None, None, None);
+    let score_opts = score_options(debrid_slugs(debrid.id()));
+    resolve_target_with_trust(
+        stream_addons,
+        debrid,
+        target_id,
+        media_type,
+        &trust_opts,
+        &score_opts,
+    )
+    .await
+}
+
+/// Query the stream addons (with debrid fallback) for a target id and return
+/// every playable candidate, best-first, ranked with the shared harbor-core
+/// engine. Powers the client's stream picker.
+pub async fn resolve_candidates_with_trust(
+    stream_addons: &[StremioAddon],
+    debrid: Arc<dyn DebridProvider>,
+    target_id: &str,
+    media_type: &str,
+    trust_opts: &TrustOptions,
+    score_opts: &ScoreOptions,
+) -> Vec<ResolvedStream> {
     if stream_addons.is_empty() {
-        return None;
+        return Vec::new();
     }
 
     let providers: Vec<Arc<dyn Provider>> = stream_addons
@@ -301,8 +238,34 @@ pub async fn resolve_target(
         .collect();
 
     let resolver = Resolver::new(providers, debrid);
-    let streams = resolver.resolve(target_id, media_type).await.ok()?;
-    best_stream(&streams).cloned()
+    resolver
+        .resolve_ranked(target_id, media_type, trust_opts, score_opts)
+        .await
+        .unwrap_or_default()
+}
+
+/// Query the stream addons (with debrid fallback) for a target id and return
+/// the best playable URL, ranking candidates with the shared harbor-core engine.
+pub async fn resolve_target_with_trust(
+    stream_addons: &[StremioAddon],
+    debrid: Arc<dyn DebridProvider>,
+    target_id: &str,
+    media_type: &str,
+    trust_opts: &TrustOptions,
+    score_opts: &ScoreOptions,
+) -> Option<ResolvedStream> {
+    // The resolver returns candidates best-first, so the head is the pick.
+    resolve_candidates_with_trust(
+        stream_addons,
+        debrid,
+        target_id,
+        media_type,
+        trust_opts,
+        score_opts,
+    )
+    .await
+    .into_iter()
+    .next()
 }
 
 /// Convenience: resolve a [`StreamQuery`] end to end, returning the target id
@@ -324,7 +287,23 @@ pub async fn resolve_query(
         query.season,
         query.episode,
     );
-    let stream = resolve_target(stream_addons, debrid, &target_id, &query.media_type).await?;
+    let trust_opts = trust_options(
+        &query.media_type,
+        Some(query.title.as_str()),
+        query.year,
+        query.season,
+        query.episode,
+    );
+    let score_opts = score_options(debrid_slugs(debrid.id()));
+    let stream = resolve_target_with_trust(
+        stream_addons,
+        debrid,
+        &target_id,
+        &query.media_type,
+        &trust_opts,
+        &score_opts,
+    )
+    .await?;
     Some((target_id, stream))
 }
 
@@ -417,68 +396,6 @@ mod tests {
         assert_eq!(build_target_id("tt1", "series", None, None), "tt1");
     }
 
-    #[test]
-    fn best_stream_ranks_known_qualities() {
-        let stream = |q: Option<&str>| ResolvedStream {
-            url: format!("https://x/{}", q.unwrap_or("none")),
-            name: None,
-            description: None,
-            quality: q.map(str::to_owned),
-            via: "stremio".into(),
-        };
-        let streams = vec![stream(Some("720p")), stream(None), stream(Some("1080p"))];
-        assert_eq!(best_stream(&streams).unwrap().quality.as_deref(), Some("1080p"));
-
-        let none = vec![stream(None), stream(Some("480p"))];
-        assert_eq!(best_stream(&none).unwrap().quality.as_deref(), Some("480p"));
-        assert!(best_stream(&[]).is_none());
-    }
-
-    fn resolved(name: &str, description: &str) -> ResolvedStream {
-        ResolvedStream {
-            url: format!("https://cdn.example/{name}"),
-            name: Some(name.to_owned()),
-            description: Some(description.to_owned()),
-            quality: None,
-            via: "torbox".into(),
-        }
-    }
-
-    #[test]
-    fn best_stream_prefers_reasonable_4k_hevc_over_huge_remux() {
-        let hevc = resolved("4k-hevc", "Movie.2160p.WEB-DL.HEVC.DDP5.1.15.5 GB");
-        let remux = resolved("4k-remux", "Movie.2160p.UHD.BluRay.REMUX.DV.HDR.DTS-HD.60 GB");
-        let dts = resolved("1080p-dts", "Movie.1080p.BluRay.DTS.8 GB");
-
-        let streams = vec![remux.clone(), dts.clone(), hevc.clone()];
-        let best = best_stream(&streams).expect("a playable stream should survive");
-        assert_eq!(best.name.as_deref(), Some("4k-hevc"));
-
-        // The 60 GB Remux and the DTS release are rejected outright.
-        assert!(resolved_score(&remux).is_none(), "remux must be rejected");
-        assert!(resolved_score(&dts).is_none(), "dts must be rejected");
-
-        // When every candidate is rejected there is nothing to return.
-        assert!(best_stream(&[remux, dts]).is_none());
-    }
-
-    #[test]
-    fn score_rejects_oversized_and_parses_sizes() {
-        // 30 GB exceeds the 25 GB ceiling even without a banned codec.
-        assert!(score_stream(Some("4K"), Some("2160p.HEVC.30 GB"), None).is_none());
-        // 15 GB is fine.
-        assert!(score_stream(Some("4K"), Some("2160p.HEVC.15 GB"), None).is_some());
-
-        let size = parse_size_bytes("6.73 gb").unwrap();
-        assert!(size > 6_000_000_000 && size < 8_000_000_000, "got {size}");
-        assert_eq!(parse_size_bytes("no size here"), None);
-
-        // Preferred codec outranks an otherwise equal release.
-        let preferred = score_stream(Some("4K"), Some("2160p.HEVC.15 GB"), None).unwrap();
-        let plain = score_stream(Some("4K"), Some("2160p.15 GB"), None).unwrap();
-        assert!(preferred > plain);
-    }
-
     #[tokio::test]
     async fn lookup_finds_imdb_id_via_meta_catalog() {
         let addons = vec![meta_addon()];
@@ -523,5 +440,61 @@ mod tests {
             imdb_id: Some("tt1".into()),
         };
         assert!(resolve_query(&[], &[], Arc::new(StubDebrid), &query).await.is_none());
+    }
+
+    fn torrent_entry(name: &str, hash: &str) -> StreamEntry {
+        StreamEntry {
+            url: None,
+            info_hash: Some(hash.to_owned()),
+            magnet: None,
+            name: Some(name.to_owned()),
+            description: Some(name.to_owned()),
+            quality: None,
+            addon_id: Some("stremio".to_owned()),
+            addon_name: Some("torrentio.strem.fun".to_owned()),
+        }
+    }
+
+    #[test]
+    fn rank_entries_filters_scams_and_orders_best_first() {
+        let entries = vec![
+            torrent_entry("Movie.2020.720p.WEB-DL.x264.1.2 GB", "aaaa"),
+            torrent_entry("Movie.2020.2160p.WEB-DL.HEVC.DDP5.1.12 GB", "bbbb"),
+            // A 1 MB "release" is a stub and must be filtered by the trust gate.
+            torrent_entry("Movie.2020.720p.WEB.1 MB", "cccc"),
+        ];
+        let trust_opts = trust_options("movie", Some("Movie"), Some(2020), None, None);
+        let score_opts = score_options(vec!["tb".to_owned()]);
+
+        let ranked = rank_entries(entries, &trust_opts, &score_opts);
+
+        assert_eq!(ranked.len(), 2, "the stub should be trust-rejected");
+        assert!(
+            ranked[0].name.as_deref().unwrap().contains("2160p"),
+            "the 4K HEVC release should rank first, got {:?}",
+            ranked[0].name
+        );
+        // Provenance is preserved through the round trip.
+        assert_eq!(ranked[0].addon_name.as_deref(), Some("torrentio.strem.fun"));
+    }
+
+    #[test]
+    fn rank_entries_prefers_cached_on_active_debrid() {
+        let cached = torrent_entry("Movie.2020.1080p.WEB-DL.HEVC.DDP5.1.4 GB", "dddd");
+        let mut cached = cached;
+        // Torrentio-style cached marker for TorBox.
+        cached.description = Some("Movie.2020.1080p.WEB-DL.HEVC.DDP5.1.4 GB [TB+]".to_owned());
+        let uncached = torrent_entry("Movie.2020.2160p.WEB-DL.HEVC.DDP5.1.12 GB", "eeee");
+
+        let trust_opts = trust_options("movie", Some("Movie"), Some(2020), None, None);
+        let score_opts = score_options(vec!["tb".to_owned()]);
+        let ranked = rank_entries(vec![uncached, cached], &trust_opts, &score_opts);
+
+        assert_eq!(ranked.len(), 2);
+        assert!(
+            ranked[0].description.as_deref().unwrap().contains("[TB+]"),
+            "the cached release should rank first, got {:?}",
+            ranked[0].description
+        );
     }
 }

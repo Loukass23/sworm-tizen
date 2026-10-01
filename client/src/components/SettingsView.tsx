@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
-import { setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
+import { getCurrentFocusKey, setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
 import { applyTheme, DEFAULT_THEME_ID, THEME_PRESETS, type ThemePreset } from "@/lib/themes"
 import { setSetting, useSetting } from "@/lib/settings"
 import { useSyncStatus, type SyncStatus } from "@/lib/settingsSync"
 import { RoomNav } from "./shell/RoomNav"
-import { ROOM_NAV_KEYS, type RoomId } from "@/lib/rooms"
+import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 import {
   fetchProviders,
   fetchSimklStatus,
@@ -107,7 +107,14 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
   useEffect(() => {
     void setFocus(`theme-${initialTheme}`)
   }, [initialTheme])
-  useBackKey(() => onNavigate("home"))
+  useBackKey(() => {
+    const navKey = roomNavKey("settings")
+    if (getCurrentFocusKey() !== navKey) {
+      void setFocus(navKey)
+      return
+    }
+    onNavigate("home")
+  })
 
   const selectTheme = useCallback((id: string) => {
     setSetting(THEME_KEY, id)

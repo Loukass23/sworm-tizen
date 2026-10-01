@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
-import { setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
+import { getCurrentFocusKey, setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
 import { fetchCatalogSearch, type CatalogItem } from "@/lib/api"
 import { catalogFocusKey } from "@/lib/keys"
 import { FocusableCard } from "./FocusableCard"
 import { RoomNav } from "./shell/RoomNav"
-import { ROOM_NAV_KEYS, type RoomId } from "@/lib/rooms"
+import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 
 interface SearchViewProps {
   onOpen: (item: CatalogItem) => void
@@ -107,7 +107,14 @@ export function SearchView({ onOpen, onNavigate }: SearchViewProps) {
     void setFocus("key-A")
   }, [])
 
-  useBackKey(() => onNavigate("home"))
+  useBackKey(() => {
+    const navKey = roomNavKey("search")
+    if (getCurrentFocusKey() !== navKey) {
+      void setFocus(navKey)
+      return
+    }
+    onNavigate("home")
+  })
 
   const empty = searched && !searching && results.length === 0
 

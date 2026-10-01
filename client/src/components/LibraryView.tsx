@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
+import { getCurrentFocusKey, setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
 import { catalogFocusKey } from "@/lib/keys"
 import { Shelf } from "./Shelf"
 import { OfflineState } from "./OfflineState"
@@ -99,7 +99,14 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
     void setFocus(firstKey)
   }, [firstKey])
 
-  useBackKey(() => onNavigate("home"))
+  useBackKey(() => {
+    const navKey = roomNavKey(room)
+    if (getCurrentFocusKey() !== navKey) {
+      void setFocus(navKey)
+      return
+    }
+    onNavigate("home")
+  })
 
   const reload = useCallback(() => setReloadToken((token) => token + 1), [])
 

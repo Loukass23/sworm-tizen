@@ -127,8 +127,8 @@ export function CatalogRoom({
     setShowExit(false)
   }
 
-  // Back: close dialog → retry when offline → jump to the top of the room →
-  // confirm exit on Home, or return Home from another room.
+  // Back: close dialog → retry when offline → return to this room's dock chip
+  // (the menu for the tab you opened) → confirm exit on Home, or return Home.
   useBackKey(() => {
     if (showExit) {
       setShowExit(false)
@@ -139,9 +139,9 @@ export function CatalogRoom({
       onRetry()
       return
     }
-    const current = getCurrentFocusKey()
-    if (current !== firstKey) {
-      void setFocus(firstKey)
+    const navKey = roomNavKey(room)
+    if (getCurrentFocusKey() !== navKey) {
+      void setFocus(navKey)
       return
     }
     if (room === "home") setShowExit(true)

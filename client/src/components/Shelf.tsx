@@ -93,6 +93,11 @@ export const Shelf = memo(function Shelf({
     (item: CatalogItem, index: number) => {
       setFocusedIndex(index)
       onFocusItem(item)
+      // Reveal the row whenever a card in it takes focus — not only when the
+      // column changes — so moving down into an off-screen rail scrolls it in.
+      // (Gating on the index alone left rows already at column 0 stuck below
+      // the fold on Home/Movies.)
+      rowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
     },
     [onFocusItem],
   )
@@ -106,10 +111,8 @@ export const Shelf = memo(function Shelf({
   )
   const windowItems = start <= end ? items.slice(start, end + 1) : []
 
-  // Only reveal the row vertically when focus actually moves inside it — never
-  // on mount or on a viewport re-measure. Otherwise every shelf scrolls itself
-  // into view at boot and the room opens part-way down.
-  const prevIndexRef = useRef(focusedIndex)
+  // Single rAF commit for the horizontal pan; the vertical reveal is driven by
+  // `handleFocus` so it fires on focus gain regardless of column.
   useEffect(() => {
     schedule(() => {
       const track = trackRef.current
@@ -118,12 +121,8 @@ export const Shelf = memo(function Shelf({
         const tx = start * step - offset
         track.style.transform = `translate3d(${tx}px, 0, 0)`
       }
-      if (prevIndexRef.current !== focusedIndex) {
-        prevIndexRef.current = focusedIndex
-        rowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
-      }
     })
-  }, [start, offset, items.length, schedule, cardWidth, cardGap, focusedIndex])
+  }, [start, offset, items.length, schedule, cardWidth, cardGap])
 
   const shelfStyle = {
     "--card-w": `${cardWidth}px`,

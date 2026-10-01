@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
+import { getCurrentFocusKey, setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
 import { Hero } from "./Hero"
 import { Shelf } from "./Shelf"
 import { SkeletonShelf } from "./SkeletonShelf"
@@ -122,7 +122,14 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
     void setFocus(firstKey)
   }, [firstKey])
 
-  useBackKey(() => onNavigate("home"))
+  useBackKey(() => {
+    const navKey = roomNavKey("anime")
+    if (getCurrentFocusKey() !== navKey) {
+      void setFocus(navKey)
+      return
+    }
+    onNavigate("home")
+  })
 
   const reload = useCallback(() => setReloadToken((token) => token + 1), [])
 

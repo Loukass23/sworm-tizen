@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import App from "./App"
-import { setFocus } from "@/lib/navigation"
+import { getCurrentFocusKey, setFocus } from "@/lib/navigation"
 import { roomNavKey } from "@/lib/rooms"
 import type { CatalogItem } from "@/lib/api"
 
@@ -90,5 +90,18 @@ describe("App catalog routing", () => {
     fireEvent.keyDown(window, { key: "Enter" })
 
     expect(await screen.findByRole("heading", { name: "Movies" })).toBeInTheDocument()
+  })
+
+  it("returns to the current room's dock chip on Back", async () => {
+    render(<App />)
+
+    await screen.findAllByText("The Matrix")
+    act(() => {
+      setFocus("card-movie/top:tt0133093")
+    })
+    fireEvent.keyDown(window, { key: "Escape" })
+
+    // Back lands on the menu (dock chip) of the tab you opened.
+    expect(getCurrentFocusKey()).toBe(roomNavKey("home"))
   })
 })

@@ -116,6 +116,7 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
 
   return (
     <div className="library">
+      <RoomNav active={room} onNavigate={onNavigate} />
       <div className="library__head">
         <h1 className="library__title">Library</h1>
       </div>
@@ -126,7 +127,6 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
           <p className="library__status">Loading library…</p>
         ) : (
           <>
-            <RoomNav active={room} onNavigate={onNavigate} />
             {shelves.map((shelf) => (
               <Shelf
                 key={shelf.title}

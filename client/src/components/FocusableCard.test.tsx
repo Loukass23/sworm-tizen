@@ -20,7 +20,7 @@ const noop = () => undefined
 
 describe("FocusableCard", () => {
   it("shows the rating, year and type badges when present", () => {
-    render(
+    const { container } = render(
       <FocusableCard
         item={item({ rating: 8.8 })}
         index={0}
@@ -31,14 +31,14 @@ describe("FocusableCard", () => {
       />,
     )
     expect(screen.getByText("The Matrix")).toBeInTheDocument()
-    expect(screen.getByText("★ 8.8")).toBeInTheDocument()
+    expect(container.querySelector(".card__rating")?.textContent).toContain("8.8")
     expect(screen.getByText("1999")).toBeInTheDocument()
     // Movies never get the "Series" badge.
     expect(screen.queryByText("Series")).toBeNull()
   })
 
   it("omits the rating badge when the metadata has none", () => {
-    render(
+    const { container } = render(
       <FocusableCard
         item={item({ media_type: "series", rating: null })}
         index={0}
@@ -48,7 +48,7 @@ describe("FocusableCard", () => {
         onSelect={noop}
       />,
     )
-    expect(screen.queryByText(/^★/)).toBeNull()
+    expect(container.querySelector(".card__rating")).toBeNull()
     expect(screen.getByText("Series")).toBeInTheDocument()
   })
 

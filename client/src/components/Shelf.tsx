@@ -10,12 +10,23 @@ import {
 import { FocusableCard } from "./FocusableCard"
 import type { CatalogItem } from "@/lib/api"
 import { catalogFocusKey } from "@/lib/keys"
-import { CARD_GAP, CARD_STEP, CARD_WIDTH, computePanLayout } from "@/lib/layout"
+import {
+  CARD_GAP,
+  CARD_WIDTH,
+  WIDE_CARD_GAP,
+  WIDE_CARD_WIDTH,
+  computePanLayout,
+} from "@/lib/layout"
 import { useRafCallback } from "@/lib/raf"
 
 interface ShelfProps {
   title: string
   items: CatalogItem[]
+  /**
+   * Card shape. `poster` (default) is Harbor's 2:3 rail card; `wide` is the
+   * 16:9 Continue Watching card.
+   */
+  variant?: "poster" | "wide"
   /** Focus key to restore focus to on mount (e.g. the card that launched playback). */
   initialFocusedKey?: string | null
   onFocusItem: (item: CatalogItem) => void
@@ -41,12 +52,16 @@ interface ShelfProps {
 export const Shelf = memo(function Shelf({
   title,
   items,
+  variant = "poster",
   initialFocusedKey,
   onFocusItem,
   onSelect,
 }: ShelfProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const cardWidth = variant === "wide" ? WIDE_CARD_WIDTH : CARD_WIDTH
+  const cardGap = variant === "wide" ? WIDE_CARD_GAP : CARD_GAP
+
   const [focusedIndex, setFocusedIndex] = useState(() => {
     if (!initialFocusedKey) return 0
     const index = items.findIndex((item) => catalogFocusKey(item) === initialFocusedKey)
@@ -83,28 +98,41 @@ export const Shelf = memo(function Shelf({
     items.length > 0 ? Math.min(focusedIndex, items.length - 1) : 0,
     items.length,
     viewportWidth,
+    cardWidth,
+    cardGap,
   )
   const windowItems = start <= end ? items.slice(start, end + 1) : []
 
-  // Single rAF commit for both the pan transform and the vertical reveal.
+  // Only reveal the row vertically when focus actually moves inside it — never
+  // on mount or on a viewport re-measure. Otherwise every shelf scrolls itself
+  // into view at boot and the room opens part-way down.
+  const prevIndexRef = useRef(focusedIndex)
   useEffect(() => {
     schedule(() => {
       const track = trackRef.current
       if (track) {
-        const tx = start * CARD_STEP - offset
+        const step = cardWidth + cardGap
+        const tx = start * step - offset
         track.style.transform = `translate3d(${tx}px, 0, 0)`
       }
-      rowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
+      if (prevIndexRef.current !== focusedIndex) {
+        prevIndexRef.current = focusedIndex
+        rowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
+      }
     })
-  }, [start, offset, items.length, schedule])
+  }, [start, offset, items.length, schedule, cardWidth, cardGap, focusedIndex])
 
   const shelfStyle = {
-    "--card-w": `${CARD_WIDTH}px`,
-    "--card-gap": `${CARD_GAP}px`,
+    "--card-w": `${cardWidth}px`,
+    "--card-gap": `${cardGap}px`,
   } as CSSProperties
 
   return (
-    <section className="shelf" style={shelfStyle} aria-label={title}>
+    <section
+      className={`shelf${variant === "wide" ? " shelf--wide" : ""}`}
+      style={shelfStyle}
+      aria-label={title}
+    >
       <h2 className="shelf__title">{title}</h2>
       <div ref={rowRef} className="shelf__row">
         <div ref={trackRef} className="shelf__track">

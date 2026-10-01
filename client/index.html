@@ -5,9 +5,53 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <title>SwormHarbor</title>
+    <style>
+      /* Pre-JS boot splash — painted before the app bundle loads, so there is no
+         blank frame before React. Mirrors the React Splash and the native Tizen
+         `vss_default` splash (same canvas, wordmark, accent rule). */
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #111213;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 300;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: #111213;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      #boot-splash .wm {
+        color: #f4f5f7;
+        font-size: 84px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      #boot-splash .rule {
+        width: 128px;
+        height: 5px;
+        border-radius: 5px;
+        background: #f4a25c;
+      }
+      #boot-splash .sub {
+        color: #a3a5a6;
+        font-size: 22px;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="boot-splash" aria-hidden="true">
+      <div class="wm">SwormHarbor</div>
+      <div class="rule"></div>
+      <div class="sub">direct play · tizen 9.0</div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

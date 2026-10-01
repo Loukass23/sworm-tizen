@@ -34,18 +34,20 @@
   --app-background: none;
   --app-background-dim: 0;
 
-  /* Layout tokens — sized for a 1080p, 10-foot viewing distance. */
-  --type-spotlight: 64px;
-  --type-spotlight-sub: 22px;
-  --type-shelf-title: 26px;
+  /* Layout tokens — sized for a 1080p, 10-foot viewing distance. Follows
+     Samsung's TV design guidance: large type, generous spacing, high-contrast
+     focus, so the UI reads from a couch rather than a desk. */
+  --type-spotlight: 78px;
+  --type-spotlight-sub: 24px;
+  --type-shelf-title: 28px;
   --type-card-title: 19px;
-  --type-badge: 15px;
-  --type-player-title: 32px;
-  --type-player-time: 20px;
+  --type-badge: 17px;
+  --type-player-title: 40px;
+  --type-player-time: 24px;
 
-  --radius-card: 10px;
+  --radius-card: 12px;
   --radius-badge: 4px;
-  --shelf-pad: 72px;
+  --shelf-pad: 88px;
   --space-shelf-gap: 8px;
 }
 
@@ -90,8 +92,8 @@ body::before {
  * changes box geometry, so a focus move never triggers layout.
  * ------------------------------------------------------------------ */
 .tv-focusable {
-  outline: 3px solid transparent;
-  outline-offset: 3px;
+  outline: 4px solid transparent;
+  outline-offset: 5px;
   transform: translateZ(0);
   transition:
     transform 140ms cubic-bezier(0.2, 0, 0, 1),
@@ -390,21 +392,6 @@ body::before {
   opacity: 1;
 }
 
-.card__progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 5px;
-  background: rgba(255, 255, 255, 0.25);
-  z-index: 2;
-}
-
-.card__progress-fill {
-  height: 100%;
-  background: var(--color-accent);
-}
-
 .card__title {
   margin-top: 12px;
   font-size: var(--type-card-title);
@@ -413,13 +400,6 @@ body::before {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.card__badges {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-  flex-wrap: wrap;
 }
 
 /* ------------------------------------------------------------------ *
@@ -533,10 +513,10 @@ body::before {
 }
 
 .player__btn {
-  font-size: 22px;
+  font-size: 29px;
   font-weight: 600;
-  padding: 14px 28px;
-  border-radius: 8px;
+  padding: 16px 32px;
+  border-radius: var(--radius-md);
   border: none;
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
@@ -893,33 +873,6 @@ body::before {
 }
 
 /* ------------------------------------------------------------------ *
- * Home navigation row (Search entry point)
- * ------------------------------------------------------------------ */
-.home__nav {
-  display: flex;
-  gap: 12px;
-  padding: 0 var(--shelf-pad) 4px;
-}
-
-.nav-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 24px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.nav-chip__icon {
-  width: 22px;
-  height: 22px;
-}
-
-/* ------------------------------------------------------------------ *
  * Search screen (on-screen keyboard + result grid)
  * ------------------------------------------------------------------ */
 .search {
@@ -927,7 +880,9 @@ body::before {
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: 48px var(--shelf-pad) 40px;
+  /* No top padding: the shared dock owns the top inset, so Search aligns with
+     every other room instead of dropping the bar lower. */
+  padding: 0 var(--shelf-pad) 40px;
   background:
     radial-gradient(1200px 600px at 15% -10%, rgba(var(--color-accent-rgb), 0.12), transparent 60%),
     var(--color-canvas);
@@ -936,27 +891,28 @@ body::before {
 .search__header {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  padding-top: 15px;
 }
 
 .search__heading {
   margin: 0;
-  font-size: 34px;
+  font-size: 46px;
   font-weight: 700;
 }
 
 .search__field {
   display: flex;
   align-items: center;
-  min-height: 68px;
-  padding: 0 24px;
-  border-radius: 10px;
+  min-height: 84px;
+  padding: 0 28px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
 
 .search__query {
-  font-size: 30px;
+  font-size: 38px;
   font-weight: 600;
 }
 
@@ -983,23 +939,23 @@ body::before {
 .keyboard {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .keyboard__row {
   display: flex;
-  gap: 12px;
+  gap: 14px;
 }
 
 .kb-key {
-  min-width: 64px;
-  height: 56px;
-  padding: 0 16px;
-  border-radius: 8px;
+  min-width: 82px;
+  height: 74px;
+  padding: 0 20px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
-  font-size: 22px;
+  font-size: 29px;
   font-weight: 600;
 }
 
@@ -1022,7 +978,7 @@ body::before {
 
 .search__status {
   margin: 0;
-  font-size: 22px;
+  font-size: 27px;
   color: var(--color-ink-muted);
 }
 
@@ -1076,7 +1032,7 @@ body::before {
 .detail__overview {
   max-width: 62vw;
   margin: 20px 0 0;
-  font-size: 20px;
+  font-size: 26px;
   line-height: 1.5;
   color: var(--color-ink);
 }
@@ -1095,12 +1051,12 @@ body::before {
 }
 
 .season-chip {
-  padding: 12px 22px;
+  padding: 14px 26px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
-  font-size: 18px;
+  font-size: 24px;
   font-weight: 600;
 }
 
@@ -1160,7 +1116,7 @@ body::before {
 
 .episode-card__label {
   margin-top: 10px;
-  font-size: 17px;
+  font-size: 22px;
   font-weight: 600;
   color: var(--color-ink);
   white-space: nowrap;
@@ -1235,12 +1191,12 @@ body::before {
 }
 
 .library__head {
-  padding: 40px var(--shelf-pad) 0;
+  padding: 10px var(--shelf-pad) 0;
 }
 
 .library__title {
   margin: 0;
-  font-size: 34px;
+  font-size: 46px;
   font-weight: 700;
 }
 
@@ -1253,7 +1209,7 @@ body::before {
 .library__status {
   margin: 0;
   padding: 40px var(--shelf-pad);
-  font-size: 22px;
+  font-size: 27px;
   color: var(--color-ink-muted);
 }
 
@@ -1397,7 +1353,7 @@ body::before {
 .detail__cast {
   max-width: 62vw;
   margin: 16px 0 0;
-  font-size: 18px;
+  font-size: 23px;
   line-height: 1.5;
   color: var(--color-ink-muted);
 }
@@ -1422,12 +1378,12 @@ body::before {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 40px;
+  padding: 18px 46px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background-color: var(--color-accent);
   color: #04222a;
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 700;
 }
 
@@ -1474,10 +1430,6 @@ body::before {
 }
 
 /* Search already pads its own container, so the dock does not double up. */
-.search > .roomnav {
-  padding: 0 0 8px;
-}
-
 .roomnav__chip {
   display: inline-flex;
   align-items: center;
@@ -1536,7 +1488,7 @@ body::before {
 }
 
 .settings__header {
-  padding: 28px var(--shelf-pad) 8px;
+  padding: 10px var(--shelf-pad) 8px;
 }
 
 .settings__title {
@@ -1547,7 +1499,7 @@ body::before {
 
 .settings__subtitle {
   margin: 8px 0 0;
-  font-size: 18px;
+  font-size: 22px;
   color: var(--color-ink-muted);
 }
 
@@ -1557,7 +1509,7 @@ body::before {
 
 .settings__section-title {
   margin: 0 0 14px;
-  font-size: 26px;
+  font-size: 34px;
   font-weight: 600;
   color: var(--color-ink);
 }
@@ -1576,15 +1528,15 @@ body::before {
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 14px 20px;
+  padding: 16px 22px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 19px;
+  font-size: 25px;
 }
 
 .settings__row-label {
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1597,13 +1549,13 @@ body::before {
 
 .settings__hint {
   margin: 12px 0 0;
-  font-size: 17px;
+  font-size: 21px;
   color: var(--color-ink-muted);
 }
 
 .settings__status {
   margin: 0;
-  font-size: 20px;
+  font-size: 25px;
   color: var(--color-ink);
 }
 
@@ -1691,4 +1643,554 @@ body::before {
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--color-accent);
+}
+
+/* ================================================================== *
+ * Harbor reskin
+ *
+ * Ported from Harbor's `src/index.css` + card/row/dock markup
+ * (github.com/harborstremio/harbor, MIT). Harbor drives its whole look
+ * from a small token set plus `data-theme-*` variants on <html>, which
+ * `lib/themes.ts#applyTheme` already writes. This section maps those
+ * tokens onto SwormHarbor's semantic class names: a top dock, 2:3 poster
+ * rails, 16:9 continue cards, rating badges, and the variant surfaces.
+ * ================================================================== */
+
+:root {
+  /* Harbor radius scale. */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+  --radius-poster: 14px;
+
+  /* Harbor motion. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --duration-fast: 150ms;
+  --duration-base: 250ms;
+  --duration-slow: 400ms;
+
+  /* Harbor type scale, sized for a 10-foot 1080p TV. */
+  --type-hero: 78px;
+  --type-card-meta: 17px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Top dock (Harbor `topdock` layout)
+ * ------------------------------------------------------------------ */
+.roomnav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  /* Identical top-dock rhythm for every room. Rooms must not add their own top
+     padding above the dock, or the bar visibly shifts between menus. */
+  padding: 22px var(--shelf-pad) 12px;
+  box-sizing: border-box;
+  /* Stays pinned while the room scrolls, and stays legible over the hero. */
+  background: linear-gradient(to bottom, var(--color-canvas) 55%, rgba(0, 0, 0, 0));
+}
+
+/* Search's own container already insets its content, so the dock must not add a
+   second horizontal inset (that pushed it right of every other room). The
+   vertical rhythm matches the shared dock so the bar never shifts. */
+.search > .roomnav {
+  padding: 22px 0 12px;
+}
+
+.roomnav__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 20px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-ink-muted);
+  font-size: 23px;
+  font-weight: 600;
+  position: relative;
+}
+
+.roomnav__chip::after {
+  content: "";
+  position: absolute;
+  inset-inline: 18px;
+  bottom: 3px;
+  height: 4px;
+  border-radius: 4px;
+  background: transparent;
+  transition: background-color var(--duration-fast) ease;
+}
+
+.roomnav__chip[data-active="true"] {
+  color: var(--color-ink);
+}
+
+.roomnav__chip[data-active="true"]::after {
+  background: var(--color-accent);
+}
+
+.roomnav__chip[data-focused="true"] {
+  color: var(--color-ink);
+  background: rgba(var(--color-accent-rgb), 0.16);
+}
+
+.roomnav__chip[data-focused="true"]::after {
+  background: var(--color-accent);
+}
+
+.roomnav__icon {
+  width: 26px;
+  height: 26px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Shelves + cards (Harbor poster rails)
+ * ------------------------------------------------------------------ */
+.shelf {
+  padding: 0 var(--shelf-pad);
+  animation: shelf-in 320ms var(--ease-out) both;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
+}
+
+.shelf__title {
+  margin: 18px 0 12px;
+  font-size: var(--type-shelf-title);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+
+.shelf__row {
+  overflow: clip;
+  overflow-clip-margin: 40px;
+  padding: 10px 0 26px;
+}
+
+.shelf__track {
+  display: flex;
+  gap: var(--card-gap, 16px);
+  width: max-content;
+}
+
+.card {
+  width: var(--card-w, 200px);
+  flex: 0 0 auto;
+}
+
+.card__frame {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 2:3 poster by default; `Shelf variant="wide"` flips this to 16:9. */
+.card__poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-poster);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px -12px rgba(0, 0, 0, 0.75);
+}
+
+.shelf--wide .card__poster {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-lg);
+}
+
+.card__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0) 42%);
+  pointer-events: none;
+}
+
+.card__rating {
+  position: absolute;
+  top: 10px;
+  inset-inline-start: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.66);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.card__rating-star {
+  width: 16px;
+  height: 16px;
+  color: #f5c518;
+}
+
+.card__play {
+  position: relative;
+  z-index: 3;
+  width: 66px;
+  height: 66px;
+  color: #fff;
+  opacity: 0;
+  transform: scale(0.85);
+  transition:
+    opacity var(--duration-fast) ease-out,
+    transform var(--duration-fast) ease-out;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.65));
+}
+
+.card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.card__title {
+  margin: 0;
+  font-size: var(--type-card-title);
+  font-weight: 600;
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card__sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-card-meta);
+  color: var(--color-ink-subtle);
+}
+
+.card__sub > span + span::before {
+  content: "·";
+  margin-inline-end: 8px;
+  color: var(--color-ink-subtle);
+}
+
+/* Harbor's pointer/TV focus on a card: accent ring + gentle lift, and a
+   sibling dim so the focused poster reads instantly. Compositor-only. */
+.card[data-focused="true"] {
+  will-change: transform;
+}
+
+.card[data-focused="true"] .card__poster {
+  box-shadow:
+    0 22px 44px -16px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 2px var(--color-accent),
+    0 0 0 1px rgba(var(--color-accent-rgb), 0.5);
+}
+
+.card[data-focused="true"] .card__play {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.shelf:has(.card[data-focused="true"]) .card:not([data-focused="true"]) {
+  opacity: 0.55;
+}
+
+.card {
+  transition: opacity var(--duration-base) ease;
+}
+
+/* Poster art sits above the gradient fallback. */
+.card__poster .card__img {
+  z-index: 1;
+}
+
+/* ------------------------------------------------------------------ *
+ * Hero / spotlight (Harbor cinematic hero)
+ * ------------------------------------------------------------------ */
+.spotlight {
+  height: 54vh;
+  min-height: 360px;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 var(--shelf-pad) 40px;
+}
+
+.spotlight__title {
+  margin: 0 0 14px;
+  max-width: 62vw;
+  font-family: var(--font-display);
+  font-size: var(--type-hero);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
+}
+
+.spotlight__subtitle {
+  margin: 0;
+  max-width: 54vw;
+  font-size: 22px;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.hero__dim {
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 10, 10, 0.42) 0%,
+    rgba(10, 10, 10, 0.35) 42%,
+    rgba(10, 10, 10, 0.55) 68%,
+    var(--color-canvas) 100%
+  );
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 14px;
+  border: 1px solid var(--color-edge);
+  border-radius: 999px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-ink);
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.badge--rating {
+  color: #f5c518;
+  border-color: rgba(245, 197, 24, 0.4);
+  background: rgba(245, 197, 24, 0.1);
+}
+
+.badge--genre {
+  color: var(--color-ink-muted);
+  border-color: var(--color-edge);
+  background: transparent;
+}
+
+.room__header,
+.settings__header {
+  padding-top: 10px;
+}
+
+.room__title,
+.settings__title {
+  font-family: var(--font-display);
+  font-size: 54px;
+  letter-spacing: -0.02em;
+}
+
+/* ------------------------------------------------------------------ *
+ * Theme variants (data-theme-* written by applyTheme)
+ * ------------------------------------------------------------------ */
+html[data-theme-card="glass"] .card__poster {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 10px 30px -16px rgba(0, 0, 0, 0.6);
+}
+
+html[data-theme-card="glass"] .theme-card,
+html[data-theme-card="glass"] .dialog,
+html[data-theme-card="glass"] .player__panel {
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06),
+    rgba(255, 255, 255, 0)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme-card="crunch"] .roomnav__chip,
+html[data-theme-card="noir"] .roomnav__chip {
+  border-radius: 0;
+}
+
+html[data-theme-button="glossy"] .detail__play,
+html[data-theme-button="glossy"] .kb-key--accent {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.22),
+    rgba(255, 255, 255, 0) 55%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+/* Harbor's Aurora bokeh layer, driven by the preset's `bokeh` flag. */
+html[data-theme-bokeh="on"] body::after {
+  content: "";
+  position: fixed;
+  inset: -10%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(38% 38% at 18% 22%, rgba(124, 214, 255, 0.35), transparent 70%),
+    radial-gradient(32% 32% at 82% 18%, rgba(94, 54, 184, 0.4), transparent 72%),
+    radial-gradient(40% 40% at 62% 88%, rgba(46, 127, 214, 0.3), transparent 74%);
+  filter: blur(40px);
+  opacity: 0.7;
+}
+
+/* MinUI's light chrome reads better with a crisp hairline than a shadow. */
+html[data-theme-layout="minui"] .card__poster {
+  box-shadow: 0 2px 10px -6px rgba(0, 0, 0, 0.28);
+}
+
+/* ------------------------------------------------------------------ *
+ * Detail + player polish to match the poster language
+ * ------------------------------------------------------------------ */
+.detail__title {
+  font-family: var(--font-display);
+  font-size: 68px;
+  letter-spacing: -0.025em;
+}
+
+.detail__play {
+  border-radius: var(--radius-md);
+}
+
+.detail__poster {
+  border-radius: var(--radius-lg);
+}
+
+.episode-card__thumb {
+  border-radius: var(--radius-md);
+}
+
+/* ------------------------------------------------------------------ *
+ * Boot splash (mirrors the native Tizen `vss_default` splash)
+ * ------------------------------------------------------------------ */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-canvas);
+  opacity: 1;
+  transition: opacity 380ms var(--ease-out);
+}
+
+.splash[data-leaving="true"] {
+  opacity: 0;
+}
+
+.splash__center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  animation: splash-in 520ms var(--ease-out) both;
+}
+
+.splash__wordmark {
+  font-family: var(--font-display);
+  font-size: 84px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--color-ink);
+}
+
+.splash__rule {
+  width: 128px;
+  height: 5px;
+  border-radius: 5px;
+  background: var(--color-accent);
+}
+
+.splash__sub {
+  font-size: 22px;
+  color: var(--color-ink-muted);
+}
+
+.splash__spinner {
+  margin-top: 26px;
+  width: 46px;
+  height: 46px;
+  border-width: 5px;
+}
+
+@keyframes splash-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Remaining overlay/misc type scaled for the 10-foot panel. */
+.resolving__title {
+  font-size: 42px;
+}
+.resolving__hint {
+  font-size: 26px;
+}
+.offline__title {
+  font-size: 40px;
+}
+.offline__message {
+  font-size: 23px;
+}
+.empty-state__title {
+  font-size: 40px;
+}
+.empty-state__message {
+  font-size: 23px;
+}
+.dialog__title {
+  font-size: 40px;
+}
+.dialog__message {
+  font-size: 23px;
+}
+.detail__status {
+  font-size: 24px;
+}
+.detail__cast-label {
+  font-size: 17px;
+}
+.room__subtitle {
+  font-size: 22px;
+}
+.simkl__title {
+  font-size: 46px;
+}
+.simkl__subtitle {
+  font-size: 22px;
+}
+.simkl__status {
+  font-size: 26px;
+}
+.player__panel-title {
+  font-size: 36px;
+}
+.player__panel-item {
+  font-size: 26px;
+}
+.player__panel-empty {
+  font-size: 23px;
 }

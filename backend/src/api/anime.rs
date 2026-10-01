@@ -48,6 +48,16 @@ pub async fn browse(State(state): State<AppState>) -> AppResult<Json<Value>> {
         }
     }
 
+    // Jikan's *filtered* rails return 5xx whenever its MyAnimeList upstream is
+    // flaky (Jikan proxies MAL). The unfiltered top list usually still answers,
+    // so fall back to it rather than leaving the Anime room empty.
+    if rails.is_empty()
+        && let Ok(items) = resolver.top("", 24).await
+        && !items.is_empty()
+    {
+        rails.push(json!({ "id": "top", "title": "Top Anime", "items": items }));
+    }
+
     Ok(Json(json!({ "rails": rails })))
 }
 

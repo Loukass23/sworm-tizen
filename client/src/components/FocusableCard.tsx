@@ -16,7 +16,7 @@ interface FocusableCardProps {
 const PRESS_FEEDBACK_MS = 180
 
 /**
- * A D-pad navigable catalog card.
+ * A D-pad navigable Harbor poster card.
  *
  * Memoized so that a Hero backdrop update (dispatched on focus) never
  * reconciles the catalogue grid — only the newly focused card re-renders.
@@ -70,24 +70,38 @@ export const FocusableCard = memo(function FocusableCard({
       ref={ref}
       data-focused={focused}
       data-pressed={pressed}
+      data-media-card=""
       className="card tv-focusable"
       role="button"
       tabIndex={-1}
       aria-label={item.name}
       aria-pressed={pressed}
     >
-      <Artwork className="card__poster" src={item.poster_url} title={item.name}>
-        <svg className="card__play" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M8 5v14l11-7z" fill="currentColor" />
-        </svg>
-      </Artwork>
-      <div className="card__title">{item.name}</div>
-      <div className="card__badges">
-        {item.rating != null && (
-          <span className="badge badge--rating">★ {item.rating.toFixed(1)}</span>
-        )}
-        {item.year != null && <span className="badge">{item.year}</span>}
-        {item.media_type === "series" && <span className="badge">Series</span>}
+      <div className="card__frame">
+        <Artwork className="card__poster" src={item.poster_url} title={item.name}>
+          <div className="card__scrim" />
+          {item.rating != null && (
+            <span className="card__rating" title={`IMDb ${item.rating.toFixed(1)}`}>
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="card__rating-star">
+                <path
+                  d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.5-5.9-3.3-5.9 3.3 1.3-6.5-4.9-4.6 6.6-.8z"
+                  fill="currentColor"
+                />
+              </svg>
+              {item.rating.toFixed(1)}
+            </span>
+          )}
+          <svg className="card__play" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 5v14l11-7z" fill="currentColor" />
+          </svg>
+        </Artwork>
+        <div className="card__body">
+          <div className="card__title">{item.name}</div>
+          <div className="card__sub">
+            {item.year != null && <span>{item.year}</span>}
+            <span>{item.media_type === "series" ? "Series" : "Movie"}</span>
+          </div>
+        </div>
       </div>
     </div>
   )

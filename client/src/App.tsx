@@ -7,6 +7,7 @@ import { AnimeView } from "@/components/AnimeView"
 import { AnimeDetailView } from "@/components/AnimeDetailView"
 import { LibraryView } from "@/components/LibraryView"
 import { SettingsView } from "@/components/SettingsView"
+import { Splash } from "@/components/Splash"
 import { PlayerScreen } from "@/components/player/PlayerScreen"
 import type { RoomId } from "@/lib/rooms"
 import {
@@ -92,6 +93,29 @@ export default function App() {
   // Simkl watchlist (empty unless connected) + a refresh token for the connect flow.
   const [simklWatchlist, setSimklWatchlist] = useState<CatalogItem[]>([])
   const [simklToken, setSimklToken] = useState(0)
+
+  // Boot splash: hold a branded overlay until the first catalog load settles
+  // (with a short minimum so it never blinks), then fade it out. Only the very
+  // first boot shows it — manual reloads fall back to the in-room skeletons.
+  const [splash, setSplash] = useState<"shown" | "leaving" | "gone">("shown")
+  const [splashMinElapsed, setSplashMinElapsed] = useState(false)
+  const splashReady = splashMinElapsed && !loading
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSplashMinElapsed(true), 900)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!splashReady) return
+    const timer = window.setTimeout(() => setSplash("gone"), 420)
+    return () => window.clearTimeout(timer)
+  }, [splashReady])
+
+  // Drop the pre-JS boot splash now that the React splash is painted.
+  useEffect(() => {
+    document.getElementById("boot-splash")?.remove()
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -230,14 +254,16 @@ export default function App() {
   )
 
   // Continue-watching entries are keyed by their unique target id so two episodes
-  // of the same series never collide as cards. The display list is re-keyed on the
-  // target id so `openItem` can resolve back via `item.imdb_id`.
+  // of the same series never collide as cards. The `cw:` namespace also keeps a
+  // continue card's focus key distinct from the *same title's* catalog card, so
+  // the D-pad never sees two nodes sharing one `card-<id>` key.
   const continueDisplay: CatalogItem[] = continueWatching.map((item) => ({
-    imdb_id: item.key,
+    imdb_id: `cw:${item.key}`,
     media_type: item.media_type,
     name: item.name,
     year: item.year,
-    poster_url: item.poster_url,
+    // Continue cards render 16:9 (Harbor's wide shape), so prefer the backdrop.
+    poster_url: item.backdrop_url ?? item.poster_url,
     backdrop_url: item.backdrop_url,
     description: null,
   }))
@@ -245,7 +271,9 @@ export default function App() {
   const openItem = useCallback(
     (item: CatalogItem, from: RoomId) => {
       setRestoreKey(cardKey(item))
-      const continuing = continueWatching.find((entry) => entry.key === item.imdb_id)
+      const continuing = continueWatching.find(
+        (entry) => `cw:${entry.key}` === item.imdb_id || entry.key === item.imdb_id,
+      )
       if (continuing) {
         playContinue(continuing)
         return
@@ -437,6 +465,8 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {splash !== "gone" && <Splash leaving={splashReady} />}
     </>
   )
 }

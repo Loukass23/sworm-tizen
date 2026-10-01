@@ -162,6 +162,7 @@ export function CatalogRoom({
                 <Shelf
                   title="Continue Watching"
                   items={continueWatching}
+                  variant="wide"
                   initialFocusedKey={restoreKey}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}

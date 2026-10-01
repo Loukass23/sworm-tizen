@@ -43,6 +43,7 @@ Thumbs.db
 client/tizen/config.xml
 client/tizen/index.html
 client/tizen/assets/
+client/tizen/splash.png
 client/tizen/author-signature.xml
 client/tizen/signature1.xml
 client/tizen/.manifest.tmp

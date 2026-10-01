@@ -9,10 +9,22 @@
  * writes a single `translate3d` on the row track using the values computed here.
  */
 
-export const CARD_WIDTH = 280
-export const CARD_GAP = 20
+/*
+ * Harbor-style geometry. Harbor's rails are built from 2:3 poster cards; only
+ * Continue Watching uses 16:9 "wide" cards. Both shapes flow through the same
+ * virtualized `Shelf`, so the widths are passed into the pan math explicitly
+ * rather than baked into a single constant.
+ */
+export const CARD_WIDTH = 270
+export const CARD_HEIGHT = 405
+export const CARD_GAP = 22
+
+/** Continue Watching shape (Harbor's 16:9 continue card). */
+export const WIDE_CARD_WIDTH = 540
+export const WIDE_CARD_GAP = 24
+
 export const CARD_STEP = CARD_WIDTH + CARD_GAP
-export const SHELF_PADDING = 72
+export const SHELF_PADDING = 88
 
 /** Extra cards kept mounted on each side of the visible window. */
 export const OVERSCAN = 4
@@ -42,17 +54,20 @@ export function computePanLayout(
   focusedIndex: number,
   itemCount: number,
   viewportWidth: number,
+  cardWidth: number = CARD_WIDTH,
+  cardGap: number = CARD_GAP,
 ): PanLayout {
+  const step = cardWidth + cardGap
   const viewport = Math.max(0, viewportWidth)
-  const contentWidth = itemCount > 0 ? itemCount * CARD_STEP - CARD_GAP : 0
+  const contentWidth = itemCount > 0 ? itemCount * step - cardGap : 0
   const maxOffset = Math.max(0, contentWidth - viewport)
 
-  const centered = focusedIndex * CARD_STEP - Math.max(0, (viewport - CARD_WIDTH) / 2)
+  const centered = focusedIndex * step - Math.max(0, (viewport - cardWidth) / 2)
   const offset = clamp(centered, 0, maxOffset)
 
-  const start = Math.max(0, Math.floor(offset / CARD_STEP) - OVERSCAN)
+  const start = Math.max(0, Math.floor(offset / step) - OVERSCAN)
   const viewRight = offset + viewport
-  let end = Math.ceil(viewRight / CARD_STEP) + OVERSCAN
+  let end = Math.ceil(viewRight / step) + OVERSCAN
   if (viewport <= 0) end = OVERSCAN
   end = Math.min(itemCount - 1, end)
   if (end < start) end = start

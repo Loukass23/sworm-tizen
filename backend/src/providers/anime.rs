@@ -48,9 +48,14 @@ impl AnimeResolver {
     }
 
     /// Ranked anime rails from Jikan. `query` is a raw, trusted query fragment
-    /// (e.g. `filter=airing`, `filter=bypopularity`, `type=movie`).
+    /// (e.g. `filter=airing`, `filter=bypopularity`, `type=movie`); an empty
+    /// query yields Jikan's plain top list.
     pub async fn top(&self, query: &str, limit: u32) -> ProviderResult<Vec<AnimeMetadata>> {
-        let url = format!("{}/top/anime?{}&limit={}", self.base_url, query, limit);
+        let url = if query.is_empty() {
+            format!("{}/top/anime?limit={}", self.base_url, limit)
+        } else {
+            format!("{}/top/anime?{}&limit={}", self.base_url, query, limit)
+        };
         let json = self.transport.get_json(&url, None).await?;
         parse_search_response(&json)
     }

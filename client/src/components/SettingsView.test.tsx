@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { getSetting } from "@/lib/settings"
 import { SettingsView } from "./SettingsView"
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -59,5 +61,24 @@ describe("SettingsView", () => {
 
     expect(await screen.findByRole("button", { name: "Connect" })).toBeInTheDocument()
     expect(screen.getByText(/No Stremio addons configured/)).toBeInTheDocument()
+  })
+
+  it("renders Harbor's eleven themes and applies the selected one", async () => {
+    vi.mocked(fetchProviders).mockResolvedValue({ addons: [], torbox_configured: false })
+    vi.mocked(fetchSimklStatus).mockResolvedValue({
+      configured: false,
+      connected: false,
+      user: null,
+    })
+
+    render(<SettingsView onNavigate={vi.fn()} />)
+
+    const nord = await screen.findByRole("button", { name: "Theme Nord" })
+    expect(screen.getAllByRole("button", { name: /^Theme / })).toHaveLength(11)
+
+    await userEvent.click(nord)
+
+    expect(getSetting("theme")).toBe("nord")
+    expect(document.documentElement.dataset.theme).toBe("nord")
   })
 })

@@ -10,10 +10,10 @@
  *  * a `PerformanceObserver` for `longtask` entries (the browser's own >50ms
  *    main-thread tasks);
  *  * a rolling one-second summary logged to the console and exposed on
- *    `window.__swormPerf` so CDP / Playwright can assert on it directly.
+ *    `window.__swormharborPerf` so CDP / Playwright can assert on it directly.
  *
  * It is OFF by default and only starts when explicitly enabled (query param
- * `?perf=1`, `localStorage.sworm_perf === "1"`, or a dev build), so it never
+ * `?perf=1`, `localStorage.swormharbor_perf === "1"`, or a dev build), so it never
  * taxes a shipping build or a playback session.
  */
 
@@ -212,21 +212,21 @@ export const perf = new PerfMonitor()
 
 declare global {
   interface Window {
-    __swormPerf?: PerfApi
-    __swormPerfEnabled?: boolean
+    __swormharborPerf?: PerfApi
+    __swormharborPerfEnabled?: boolean
   }
 }
 
 function perfEnabled(): boolean {
   if (typeof window === "undefined") return false
-  if (window.__swormPerfEnabled === true) return true
+  if (window.__swormharborPerfEnabled === true) return true
   try {
     if (new URLSearchParams(window.location.search).has("perf")) return true
   } catch {
     // ignore malformed location
   }
   try {
-    if (window.localStorage.getItem("sworm_perf") === "1") return true
+    if (window.localStorage.getItem("swormharbor_perf") === "1") return true
   } catch {
     // storage disabled
   }
@@ -236,9 +236,9 @@ function perfEnabled(): boolean {
 
 /** On-screen readout so the harness is usable on-device without a debugger. */
 function mountPerfHud(): void {
-  if (typeof document === "undefined" || document.getElementById("sworm-perf-hud")) return
+  if (typeof document === "undefined" || document.getElementById("swormharbor-perf-hud")) return
   const hud = document.createElement("div")
-  hud.id = "sworm-perf-hud"
+  hud.id = "swormharbor-perf-hud"
   hud.style.cssText = [
     "position:fixed",
     "top:16px",
@@ -266,7 +266,7 @@ function mountPerfHud(): void {
 /** Expose the API on `window` and start the monitor when enabled. */
 export function initPerfMonitor(): void {
   if (typeof window !== "undefined") {
-    window.__swormPerf = {
+    window.__swormharborPerf = {
       snapshot: () => perf.snapshot(),
       reset: () => perf.reset(),
       history: () => perf.history(),

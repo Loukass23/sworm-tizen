@@ -2,24 +2,29 @@ import { spawnSync, spawn } from "node:child_process"
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { useTizenSdk } from "./tizen-sdk.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const clientRoot = resolve(here, "..")
 const wgtDir = resolve(clientRoot, "wgt")
 
-const APP_ID = "SwormApp23.Sworm"
-const PKG_ID = "SwormApp23"
+const APP_ID = "SwormHarborApp.SwormHarbor"
+const PKG_ID = "SwormHarborApp"
+
+// Set once in main() from the shared resolver so every `tizen`/`sdb` invocation
+// (package, install, launch, uninstall, logs) uses one SDK.
+let resolvedSdk = null
 
 function printHelp() {
   console.log(`
-Sworm Tizen Deployment Tool
+SwormHarbor Tizen Deployment Tool
 
 Usage:
   pnpm deploy:tizen [options]
 
 Options:
   -t, --target <device>    Target device IP:port or serial (e.g. 192.168.178.26:26101)
-  -p, --profile <name>     Tizen security profile to use (default: TIZEN_PROFILE or "sworm")
+  -p, --profile <name>     Tizen security profile to use (default: TIZEN_PROFILE or "SwormHarbor")
   --skip-build             Skip Vite build before packaging
   --skip-package           Skip packaging; deploy the existing .wgt directly
   --reinstall              Uninstall existing app before installing
@@ -38,6 +43,14 @@ Environment variables:
 }
 
 function findBinary(name) {
+  // Prefer the SDK the shared resolver picked, so packaging and installing
+  // cannot disagree (e.g. package with the VS Code SDK, install with Tizen
+  // Studio). This is the whole point of `tizen-sdk.mjs`.
+  if (resolvedSdk) {
+    if (name === "tizen") return resolvedSdk.tizen
+    if (name === "sdb") return resolvedSdk.sdb
+  }
+
   const isWin = process.platform === "win32"
   const exts = isWin ? [".bat", ".cmd", ".exe", ""] : [""]
 
@@ -54,6 +67,9 @@ function findBinary(name) {
   // 2. Check standard Tizen Studio paths
   const prefixes = [
     process.env.TIZEN_STUDIO,
+    // VS Code Tizen extension SDK (data dir); its tools live under tools/.
+    process.env.TIZEN_SDK_ROOT,
+    process.env.TIZEN_SDK,
     "C:\\tizen-studio",
     "D:\\tizen-studio",
     "/opt/tizen-studio",
@@ -77,6 +93,11 @@ function findBinary(name) {
 function ensureTizenInPath() {
   const currentPath = process.env.PATH || ""
   const candidateDirs = [
+    // Prefer the VS Code extension SDK when its env vars are present.
+    process.env.TIZEN_CLI_PATH,
+    process.env.TIZEN_TOOLS_PATH,
+    process.env.TIZEN_SDK_ROOT ? join(process.env.TIZEN_SDK_ROOT, "tools", "ide", "bin") : null,
+    process.env.TIZEN_SDK_ROOT ? join(process.env.TIZEN_SDK_ROOT, "tools") : null,
     process.env.TIZEN_STUDIO ? join(process.env.TIZEN_STUDIO, "tools") : null,
     process.env.TIZEN_STUDIO ? join(process.env.TIZEN_STUDIO, "tools", "ide", "bin") : null,
     "C:\\tizen-studio\\tools",
@@ -200,9 +221,9 @@ function findWgtFile() {
     .sort((a, b) => b.mtime - a.mtime)
 
   if (candidates.length === 0) return null
-  // Prefer Sworm.wgt if exists, otherwise newest
-  const sworm = candidates.find((c) => c.name === "Sworm.wgt")
-  return sworm ? sworm.name : candidates[0].name
+  // Prefer SwormHarbor.wgt if exists, otherwise newest
+  const swormharbor = candidates.find((c) => c.name === "SwormHarbor.wgt")
+  return swormharbor ? swormharbor.name : candidates[0].name
 }
 
 function printCertErrorGuide(profileName, target) {
@@ -233,13 +254,21 @@ Step-by-step fix:
           "Permit to install applications".
 
   Step 4: Re-deploy using your new Samsung profile name:
-          pnpm deploy:tizen --profile sworm
+          pnpm deploy:tizen --profile SwormHarbor
 ================================================================================
 `)
 }
 
 async function main() {
-  ensureTizenInPath()
+  // Prefer the VS Code extension's SDK when present (it owns the signing
+  // profile), otherwise fall back to Tizen Studio. Never mix the two.
+  const sdk = useTizenSdk()
+  resolvedSdk = sdk
+  if (sdk) {
+    console.log(`[deploy:tizen] Using Tizen SDK: ${sdk.name} (${sdk.tizen})`)
+  } else {
+    ensureTizenInPath()
+  }
 
   const rawArgs = process.argv.slice(2)
   if (rawArgs.includes("-h") || rawArgs.includes("--help")) {
@@ -249,7 +278,7 @@ async function main() {
 
   // Parse arguments
   let cliTarget = null
-  let profile = process.env.TIZEN_PROFILE ?? "sworm"
+  let profile = process.env.TIZEN_PROFILE ?? "SwormHarbor"
   let skipBuild = false
   let skipPackage = false
   let reinstall = false

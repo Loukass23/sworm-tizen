@@ -28,7 +28,7 @@ pub async fn list(
 
     // Optional absolute base for generated placeholder URLs. When unset the URL
     // stays relative, which works through the Vite dev proxy; on-device
-    // `SWORM_PUBLIC_URL` is set so the TV can resolve it.
+    // `SWORMHARBOR_PUBLIC_URL` is set so the TV can resolve it.
     let base = state
         .config
         .public_url

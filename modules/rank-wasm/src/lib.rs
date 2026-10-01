@@ -1,11 +1,11 @@
-//! Sworm on-device stream ranking engine (WebAssembly).
+//! SwormHarbor on-device stream ranking engine (WebAssembly).
 //!
 //! The `parser`, `trust`, `scoring` and `types` modules are ported near-verbatim
 //! from [`harbor-core`](https://github.com/harborstremio/harbor) (MIT License,
 //! Copyright (c) 2026 Harbor). The upstream crate exposes the same pipeline via
 //! `wasm-bindgen`; here it is exposed through a dependency-free JSON ABI so the
 //! module builds with only `cargo build --target wasm32-unknown-unknown` (no
-//! `wasm-bindgen`/`wasm-pack` toolchain required), matching Sworm's existing
+//! `wasm-bindgen`/`wasm-pack` toolchain required), matching SwormHarbor's existing
 //! WASM build (`client/scripts/build-wasm.mjs`).
 //!
 //! # ABI
@@ -19,9 +19,9 @@
 //! ```
 //!
 //! Memory is managed by the host: allocate request buffers with
-//! [`sworm_alloc`], free every buffer (request and response) with
-//! [`sworm_dealloc`] using its exact byte length. The host must provide the
-//! `env.sworm_now_ms` import (the module has no clock on `wasm32-unknown-unknown`).
+//! [`swormharbor_alloc`], free every buffer (request and response) with
+//! [`swormharbor_dealloc`] using its exact byte length. The host must provide the
+//! `env.swormharbor_now_ms` import (the module has no clock on `wasm32-unknown-unknown`).
 //!
 //! The pipeline mirrors Harbor's `runPipelinePure`:
 //! `parseStreams -> applyTrust -> computeCorpusStats -> scoreStream -> rankAndPick`.
@@ -44,14 +44,14 @@ use serde::{Deserialize, Serialize};
 unsafe extern "C" {
     /// Wall-clock time in milliseconds since the Unix epoch, provided by the
     /// host import object (`Date.now()` in JS).
-    fn sworm_now_ms() -> f64;
+    fn swormharbor_now_ms() -> f64;
 }
 
 /// Current time in milliseconds since the Unix epoch.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn now_ms() -> f64 {
-    // SAFETY: `sworm_now_ms` is supplied by the host at instantiation time.
-    unsafe { sworm_now_ms() }
+    // SAFETY: `swormharbor_now_ms` is supplied by the host at instantiation time.
+    unsafe { swormharbor_now_ms() }
 }
 
 /// Current time in milliseconds since the Unix epoch (native, for tests).
@@ -74,12 +74,12 @@ fn leak_boxed(mut bytes: Box<[u8]>) -> *mut u8 {
     ptr
 }
 
-/// Free a buffer previously returned by [`sworm_alloc`] or an export.
+/// Free a buffer previously returned by [`swormharbor_alloc`] or an export.
 ///
 /// # Safety
 /// `ptr`/`len` must describe a buffer allocated by this module and not yet freed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sworm_dealloc(ptr: *mut u8, len: usize) {
+pub unsafe extern "C" fn swormharbor_dealloc(ptr: *mut u8, len: usize) {
     if ptr.is_null() {
         return;
     }
@@ -87,9 +87,9 @@ pub unsafe extern "C" fn sworm_dealloc(ptr: *mut u8, len: usize) {
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
 }
 
-/// Allocate `len` zeroed bytes for a request buffer. Free with [`sworm_dealloc`].
+/// Allocate `len` zeroed bytes for a request buffer. Free with [`swormharbor_dealloc`].
 #[unsafe(no_mangle)]
-pub extern "C" fn sworm_alloc(len: usize) -> *mut u8 {
+pub extern "C" fn swormharbor_alloc(len: usize) -> *mut u8 {
     leak_boxed(vec![0u8; len].into_boxed_slice())
 }
 
@@ -201,7 +201,7 @@ impl From<CorpusStatsJson> for scoring::CorpusStats {
 /// # Safety
 /// `ptr`/`len` must describe a valid input buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sworm_parse_streams(ptr: *const u8, len: usize) -> *mut u8 {
+pub unsafe extern "C" fn swormharbor_parse_streams(ptr: *const u8, len: usize) -> *mut u8 {
     let input = unsafe { read_input(ptr, len) };
     write_output(parse_streams_impl(&input))
 }
@@ -241,7 +241,7 @@ struct TrustResponse {
 /// # Safety
 /// `ptr`/`len` must describe a valid input buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sworm_apply_trust(ptr: *const u8, len: usize) -> *mut u8 {
+pub unsafe extern "C" fn swormharbor_apply_trust(ptr: *const u8, len: usize) -> *mut u8 {
     let input = unsafe { read_input(ptr, len) };
     write_output(apply_trust_impl(&input))
 }
@@ -276,7 +276,7 @@ struct CorpusRequest {
 /// # Safety
 /// `ptr`/`len` must describe a valid input buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sworm_compute_corpus_stats(ptr: *const u8, len: usize) -> *mut u8 {
+pub unsafe extern "C" fn swormharbor_compute_corpus_stats(ptr: *const u8, len: usize) -> *mut u8 {
     let input = unsafe { read_input(ptr, len) };
     write_output(compute_corpus_stats_impl(&input))
 }
@@ -309,7 +309,7 @@ struct ScoreRequest {
 /// # Safety
 /// `ptr`/`len` must describe a valid input buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sworm_score_stream(ptr: *const u8, len: usize) -> *mut u8 {
+pub unsafe extern "C" fn swormharbor_score_stream(ptr: *const u8, len: usize) -> *mut u8 {
     let input = unsafe { read_input(ptr, len) };
     write_output(score_stream_impl(&input))
 }
@@ -354,7 +354,7 @@ struct PipelineResponse {
 /// # Safety
 /// `ptr`/`len` must describe a valid input buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sworm_run_pipeline(ptr: *const u8, len: usize) -> *mut u8 {
+pub unsafe extern "C" fn swormharbor_run_pipeline(ptr: *const u8, len: usize) -> *mut u8 {
     let input = unsafe { read_input(ptr, len) };
     write_output(run_pipeline_impl(&input))
 }

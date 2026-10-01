@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { setFocus, useBackKey, useFocusable, useInfoKey, useScopeLayout } from "@/lib/navigation"
+import { setFocus, useBackKey, useFocusable, useInfoKey, useMediaKeys, useScopeLayout } from "@/lib/navigation"
 import {
   fetchStreamCandidates,
   saveCatalogProgress,
@@ -19,6 +19,12 @@ import {
   pickableFromScored,
   type PickableStream,
 } from "@/lib/streamPicker"
+import {
+  idleSnapshot,
+  publishSnapshot,
+  REMOTE_PROTO,
+  subscribeRemoteCommands,
+} from "@/lib/remoteHost"
 
 interface PlayerScreenProps {
   media: Playable
@@ -27,8 +33,27 @@ interface PlayerScreenProps {
 
 const OSD_HIDE_DELAY = 3500
 const SEEK_STEP_SECONDS = 15
+/** Harbor's default `playerSeekBack10` / forward step, used by the remote keys. */
+const MEDIA_SEEK_STEP_SECONDS = 10
 const PROGRESS_SAVE_INTERVAL = 5000
 const UI_UPDATE_INTERVAL = 250
+
+/**
+ * Best-effort fullscreen toggle for the remote's blue key (Harbor's `f`
+ * fullscreen action). A TV app is already fullscreen, so this is a no-op where
+ * the API is unavailable.
+ */
+function toggleFullscreen(): void {
+  try {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()
+    } else {
+      void document.documentElement.requestFullscreen?.()
+    }
+  } catch {
+    // Fullscreen unsupported (Tizen WebView) — ignore.
+  }
+}
 
 /** The resolution target for the stream picker, if one can be derived. */
 function candidatesInput(media: Playable): CandidatesInput | null {
@@ -322,6 +347,63 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     },
     [showOsd],
   )
+
+  // Hardware media/colour keys. Actions mirror Harbor's hotkey defaults, mapped
+  // onto the Tizen remote's dedicated keys: play-pause, stop → exit, seek ±10s,
+  // and colour shortcuts for the stream switcher / tracks / stats (info) panels.
+  useMediaKeys({
+    playPause: togglePlay,
+    stop: onBack,
+    rewind: () => seekBy(-MEDIA_SEEK_STEP_SECONDS),
+    fastForward: () => seekBy(MEDIA_SEEK_STEP_SECONDS),
+    red: openStreams,
+    green: openAudioPanel,
+    yellow: openInfo,
+    blue: toggleFullscreen,
+  })
+
+  // Phone remote: apply playback commands from the companion page.
+  useEffect(() => {
+    return subscribeRemoteCommands((command) => {
+      switch (command.action) {
+        case "play":
+          void surfaceRef.current?.play()
+          setPlaying(true)
+          showOsd()
+          return true
+        case "pause":
+          surfaceRef.current?.pause()
+          setPlaying(false)
+          showOsd()
+          return true
+        case "toggle":
+          togglePlay()
+          return true
+        case "seek":
+          surfaceRef.current?.seek(command.positionSec)
+          showOsd()
+          return true
+        default:
+          return false
+      }
+    })
+  }, [showOsd, togglePlay])
+
+  // Publish now-playing state so the phone shows title and progress.
+  useEffect(() => {
+    publishSnapshot({
+      proto: REMOTE_PROTO,
+      idle: false,
+      mediaTitle: media.title,
+      positionSec: time,
+      durationSec: duration,
+      playing,
+      updatedAt: Date.now(),
+    })
+  }, [time, duration, playing, media.title])
+
+  // Leaving the player tells the phone nothing is playing.
+  useEffect(() => () => publishSnapshot(idleSnapshot()), [])
 
   const handleTimeUpdate = useCallback((next: number, total: number) => {
     lastPositionRef.current = next * 1000

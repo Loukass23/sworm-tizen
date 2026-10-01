@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sworm_backend::{app, artwork, config::Config, db::Database, scanner, AppState};
+use swormharbor_backend::{app, artwork, config::Config, db::Database, remote::RemoteHub, scanner, AppState};
 
 #[tokio::main]
 async fn main() {
@@ -20,6 +20,7 @@ async fn main() {
         db: db.clone(),
         config: Arc::new(config.clone()),
         http: http.clone(),
+        remote: RemoteHub::new(),
     };
 
     // Initial scan in the background so the server binds immediately.
@@ -72,6 +73,6 @@ async fn main() {
         .await
         .expect("failed to bind listener");
 
-    tracing::info!("sworm backend listening on {}", config.bind);
+    tracing::info!("swormharbor backend listening on {}", config.bind);
     axum::serve(listener, app(state)).await.expect("server error");
 }

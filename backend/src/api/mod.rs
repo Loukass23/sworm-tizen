@@ -5,6 +5,7 @@ mod library;
 mod media;
 mod playback;
 mod poster;
+mod remote;
 mod scan;
 mod settings;
 mod simkl;
@@ -51,6 +52,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/simkl/scrobble", post(simkl::scrobble))
         .route("/api/v1/simkl/watchlist", get(simkl::watchlist))
         .route("/api/v1/providers", get(settings::sources))
+        .route(
+            "/api/v1/settings",
+            get(settings::get_app_settings).put(settings::put_app_settings),
+        )
+        .route("/api/v1/remote/room", post(remote::create_room))
+        .route("/api/remote", get(remote::ws))
+        .route("/remote", get(remote::page))
         .route("/api/v1/tizen/preview.json", get(tizen::preview))
         .route("/api/v1/clientlog", get(clientlog))
         .route("/media/{*path}", get(stream::stream))

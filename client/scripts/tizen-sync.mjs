@@ -9,15 +9,15 @@ const tizenDir = resolve(clientRoot, "tizen")
 const distDir = resolve(clientRoot, "dist")
 
 /**
- * The server IP baked into `config.xml`. Prefers the `SWORM_SERVER_IP` env var,
+ * The server IP baked into `config.xml`. Prefers the `SWORMHARBOR_SERVER_IP` env var,
  * then falls back to `client/.env`, so a plain `pnpm deploy:tizen` produces the
  * right Smart Hub preview URL without extra flags.
  */
 function resolveServerIp() {
-  if (process.env.SWORM_SERVER_IP) return process.env.SWORM_SERVER_IP
+  if (process.env.SWORMHARBOR_SERVER_IP) return process.env.SWORMHARBOR_SERVER_IP
   try {
     const env = readFileSync(resolve(clientRoot, ".env"), "utf8")
-    const match = env.match(/^\s*SWORM_SERVER_IP\s*=\s*(.+?)\s*$/m)
+    const match = env.match(/^\s*SWORMHARBOR_SERVER_IP\s*=\s*(.+?)\s*$/m)
     if (match) return match[1].trim().replace(/^["']|["']$/g, "")
   } catch {
     // No .env — fall through to the placeholder default.
@@ -32,7 +32,7 @@ const TIZEN_FILES = ["config.xml", "tizen_web_project.yaml", ".tproject", "icon.
 
 /**
  * Replace the `YOUR_SERVER_IP` placeholder in config.xml with the configured
- * server IP (SWORM_SERVER_IP) so the Smart Hub preview metadata points at the
+ * server IP (SWORMHARBOR_SERVER_IP) so the Smart Hub preview metadata points at the
  * real backend. Any other file is copied verbatim.
  */
 async function copyTizenFile(source, destination) {

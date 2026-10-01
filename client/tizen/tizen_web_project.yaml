@@ -13,7 +13,7 @@ api_version: "9.0"
 build_type: Release
 
 # Output name for the generated .wgt
-output_name: Sworm
+output_name: SwormHarbor
 
 # Output path for build ("" = project directory)
 output_path: ""

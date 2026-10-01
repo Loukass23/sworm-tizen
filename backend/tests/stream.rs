@@ -42,7 +42,7 @@ async fn stream_blocks_path_traversal() {
     let h = harness().await;
 
     // A secret file OUTSIDE the media root (in the temp parent directory).
-    let secret_name = format!("sworm_secret_{}.txt", std::process::id());
+    let secret_name = format!("swormharbor_secret_{}.txt", std::process::id());
     let secret_path = h.media.path().parent().unwrap().join(&secret_name);
     std::fs::write(&secret_path, b"top secret").unwrap();
 

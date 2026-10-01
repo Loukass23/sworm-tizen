@@ -26,6 +26,12 @@ import {
   type Playable,
 } from "@/lib/api"
 import { onDeepLink } from "@/services/tizenDeepLink"
+import {
+  dispatchNavKey,
+  idleSnapshot,
+  publishSnapshot,
+  subscribeRemoteCommands,
+} from "@/lib/remoteHost"
 
 /** A room, plus the full-screen per-title detail flows layered over it. */
 type View = RoomId | "detail" | "anime-detail"
@@ -109,6 +115,23 @@ export default function App() {
   }, [simklToken])
 
   const refreshSimkl = useCallback(() => setSimklToken((token) => token + 1), [])
+
+  // Companion remote: publish an idle "now playing" snapshot at boot, and route
+  // phone navigation through the same keyboard layer the TV remote uses.
+  useEffect(() => {
+    publishSnapshot(idleSnapshot())
+    return subscribeRemoteCommands((command) => {
+      if (command.action === "nav") {
+        dispatchNavKey(command.key)
+        return true
+      }
+      if (command.action === "openSearch") {
+        setView("search")
+        return true
+      }
+      return false
+    })
+  }, [])
 
   useEffect(() => {
     let cancelled = false

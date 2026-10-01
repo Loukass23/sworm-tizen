@@ -39,9 +39,9 @@ export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
 
   return (
     <FocusContext.Provider value={DIALOG_FOCUS_KEY}>
-      <div ref={dialogRef} className="dialog-scrim" role="dialog" aria-modal="true" aria-label="Exit Sworm">
+      <div ref={dialogRef} className="dialog-scrim" role="dialog" aria-modal="true" aria-label="Exit SwormHarbor">
         <div className="dialog">
-          <p className="dialog__title">Exit Sworm?</p>
+          <p className="dialog__title">Exit SwormHarbor?</p>
           <p className="dialog__message">Your playback progress is saved automatically.</p>
           <div className="dialog__actions">
             <button

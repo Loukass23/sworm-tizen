@@ -2,7 +2,7 @@
  * Room registry for the TV shell.
  *
  * Mirrors Harbor's "rooms" concept (Home / Movies / Shows / Anime / Library /
- * Addons / Settings) reduced to the rooms Sworm can actually back with its own
+ * Addons / Settings) reduced to the rooms SwormHarbor can actually back with its own
  * API. The room bar is rendered as the first row of every room's navigation
  * grid (see `ROOM_NAV_KEYS`), so the D-pad can move from the dock straight down
  * into the content without cross-scope focus handling.

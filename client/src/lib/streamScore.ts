@@ -3,15 +3,15 @@ import rankWasmUrl from "@/wasm/rank.wasm?url"
 /**
  * On-device stream ranking engine backed by WebAssembly (`modules/rank-wasm`,
  * ported from `harbor-core`). Exposes the parse -> trust -> score -> rank
- * pipeline over a dependency-free JSON ABI so the server (`sworm-rank-wasm`
+ * pipeline over a dependency-free JSON ABI so the server (`swormharbor-rank-wasm`
  * rlib) and the browser run identical logic.
  *
  * The WASM module uses a dependency-free JSON ABI: the caller writes a UTF-8
- * JSON request into the exported linear memory (via `sworm_alloc`), invokes an
+ * JSON request into the exported linear memory (via `swormharbor_alloc`), invokes an
  * export, then reads a length-prefixed JSON response. No `wasm-bindgen` glue is
  * required, so it builds with a plain `wasm32-unknown-unknown` target.
  *
- * The host must supply the `env.sworm_now_ms` import (the module has no clock).
+ * The host must supply the `env.swormharbor_now_ms` import (the module has no clock).
  */
 
 // ---------------------------------------------------------------------------
@@ -161,13 +161,13 @@ export interface PipelineResult {
 
 interface RankExports {
   memory: WebAssembly.Memory
-  sworm_alloc: (len: number) => number
-  sworm_dealloc: (ptr: number, len: number) => void
-  sworm_parse_streams: (ptr: number, len: number) => number
-  sworm_apply_trust: (ptr: number, len: number) => number
-  sworm_compute_corpus_stats: (ptr: number, len: number) => number
-  sworm_score_stream: (ptr: number, len: number) => number
-  sworm_run_pipeline: (ptr: number, len: number) => number
+  swormharbor_alloc: (len: number) => number
+  swormharbor_dealloc: (ptr: number, len: number) => void
+  swormharbor_parse_streams: (ptr: number, len: number) => number
+  swormharbor_apply_trust: (ptr: number, len: number) => number
+  swormharbor_compute_corpus_stats: (ptr: number, len: number) => number
+  swormharbor_score_stream: (ptr: number, len: number) => number
+  swormharbor_run_pipeline: (ptr: number, len: number) => number
 }
 
 interface Envelope<T> {
@@ -189,7 +189,7 @@ function loadInstance(): Promise<RankExports | null> {
         const bytes = await response.arrayBuffer()
         const { instance } = await WebAssembly.instantiate(bytes, {
           // The module has no clock on `wasm32-unknown-unknown`; supply it here.
-          env: { sworm_now_ms: () => Date.now() },
+          env: { swormharbor_now_ms: () => Date.now() },
         })
         return instance.exports as unknown as RankExports
       } catch {
@@ -208,16 +208,16 @@ function callJson<T>(
 ): T {
   const encoded = encoder.encode(JSON.stringify(payload))
   const allocLen = Math.max(encoded.length, 1)
-  const inPtr = exports.sworm_alloc(allocLen)
+  const inPtr = exports.swormharbor_alloc(allocLen)
   new Uint8Array(exports.memory.buffer, inPtr, encoded.length).set(encoded)
   const outPtr = fn(inPtr, encoded.length)
-  exports.sworm_dealloc(inPtr, allocLen)
+  exports.swormharbor_dealloc(inPtr, allocLen)
 
   // Response frame: u32_le(payload_len) || payload. Re-read the buffer after
   // every call because wasm memory may have grown (detaching prior views).
   const outLen = new DataView(exports.memory.buffer, outPtr, 4).getUint32(0, true)
   const text = decoder.decode(new Uint8Array(exports.memory.buffer, outPtr + 4, outLen))
-  exports.sworm_dealloc(outPtr, outLen + 4)
+  exports.swormharbor_dealloc(outPtr, outLen + 4)
 
   const envelope = JSON.parse(text) as Envelope<T>
   if (!envelope.ok) throw new Error(envelope.error ?? "rank-wasm error")
@@ -237,7 +237,7 @@ async function requireInstance(): Promise<RankExports> {
 /** Parse raw addon streams into parsed streams (resolution, codec, size, …). */
 export async function parseStreams(streams: RawStream[]): Promise<ParsedStream[]> {
   const exports = await requireInstance()
-  return callJson<ParsedStream[]>(exports, exports.sworm_parse_streams, streams)
+  return callJson<ParsedStream[]>(exports, exports.swormharbor_parse_streams, streams)
 }
 
 /** Filter parsed streams through the trust (scam) gate. */
@@ -246,7 +246,7 @@ export async function applyTrust(
   opts: TrustOptions = {},
 ): Promise<TrustResult> {
   const exports = await requireInstance()
-  return callJson<TrustResult>(exports, exports.sworm_apply_trust, { streams, opts })
+  return callJson<TrustResult>(exports, exports.swormharbor_apply_trust, { streams, opts })
 }
 
 /** Compute corpus-wide statistics needed to score individual streams. */
@@ -255,7 +255,7 @@ export async function computeCorpusStats(
   opts: ScoreOptions = {},
 ): Promise<CorpusStats> {
   const exports = await requireInstance()
-  return callJson<CorpusStats>(exports, exports.sworm_compute_corpus_stats, { streams, opts })
+  return callJson<CorpusStats>(exports, exports.swormharbor_compute_corpus_stats, { streams, opts })
 }
 
 /** Score one parsed stream given options + optional corpus stats. */
@@ -265,7 +265,7 @@ export async function scoreStream(
   corpus?: CorpusStats,
 ): Promise<ScoredStream> {
   const exports = await requireInstance()
-  return callJson<ScoredStream>(exports, exports.sworm_score_stream, { parsed, opts, corpus })
+  return callJson<ScoredStream>(exports, exports.swormharbor_score_stream, { parsed, opts, corpus })
 }
 
 /**
@@ -278,7 +278,7 @@ export async function rankStreams(
   opts: { trust?: TrustOptions; score?: ScoreOptions } = {},
 ): Promise<PipelineResult> {
   const exports = await requireInstance()
-  return callJson<PipelineResult>(exports, exports.sworm_run_pipeline, {
+  return callJson<PipelineResult>(exports, exports.swormharbor_run_pipeline, {
     streams,
     trustOpts: opts.trust ?? {},
     scoreOpts: opts.score ?? {},

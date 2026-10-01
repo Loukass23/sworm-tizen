@@ -32,7 +32,7 @@ use async_trait::async_trait;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sworm_rank_wasm::types::{ScoreOptions, TrustOptions};
+use swormharbor_rank_wasm::types::{ScoreOptions, TrustOptions};
 
 use crate::db::Database;
 
@@ -321,7 +321,7 @@ impl Resolver {
     }
 
     /// Resolve candidates with an explicit trust/score configuration, ranking
-    /// them with the shared harbor-core engine (`sworm-rank-wasm`) and routing
+    /// them with the shared harbor-core engine (`swormharbor-rank-wasm`) and routing
     /// the best torrent candidates through debrid.
     pub async fn resolve_ranked(
         &self,

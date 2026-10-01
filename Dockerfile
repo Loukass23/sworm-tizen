@@ -13,7 +13,7 @@ COPY client/package.json ./client/package.json
 RUN pnpm install --no-frozen-lockfile
 
 COPY client ./client
-RUN pnpm --filter sworm-client build
+RUN pnpm --filter swormharbor-client build
 
 # ---------------------------------------------------------------------------
 # Stage 2 — Build the Rust backend (release binary)
@@ -30,9 +30,9 @@ RUN apt-get update \
 
 COPY Cargo.toml Cargo.lock ./
 COPY backend ./backend
-# The backend links the shared `sworm-rank-wasm` rlib (a workspace member).
+# The backend links the shared `swormharbor-rank-wasm` rlib (a workspace member).
 COPY modules ./modules
-RUN cargo build --release --bin sworm-backend
+RUN cargo build --release --bin swormharbor-backend
 
 # ---------------------------------------------------------------------------
 # Stage 3 — Minimal runtime image
@@ -40,7 +40,7 @@ RUN cargo build --release --bin sworm-backend
 FROM debian:bookworm-slim AS runtime
 
 # ca-certificates is required for TorBox / Stremio / Jikan HTTPS. ffmpeg ships
-# ffprobe for optional metadata enrichment (SWORM_FFPROBE=1) — drop it to slim
+# ffprobe for optional metadata enrichment (SWORMHARBOR_FFPROBE=1) — drop it to slim
 # the image if probing is never used.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
@@ -48,13 +48,13 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY --from=backend-builder /app/target/release/sworm-backend /usr/local/bin/sworm-backend
+COPY --from=backend-builder /app/target/release/swormharbor-backend /usr/local/bin/swormharbor-backend
 COPY --from=client-builder /app/client/dist /app/public
 
-ENV SWORM_BIND=0.0.0.0:8080 \
-    SWORM_MEDIA_ROOT=/media \
-    SWORM_DB_PATH=/data/sworm.db \
-    SWORM_CLIENT_DIST=/app/public \
+ENV SWORMHARBOR_BIND=0.0.0.0:8080 \
+    SWORMHARBOR_MEDIA_ROOT=/media \
+    SWORMHARBOR_DB_PATH=/data/swormharbor.db \
+    SWORMHARBOR_CLIENT_DIST=/app/public \
     RUST_LOG=info
 
 EXPOSE 8080
@@ -62,4 +62,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 
-ENTRYPOINT ["sworm-backend"]
+ENTRYPOINT ["swormharbor-backend"]

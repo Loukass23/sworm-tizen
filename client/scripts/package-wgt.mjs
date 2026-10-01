@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { syncTizen } from "./tizen-sync.mjs"
+import { useTizenSdk } from "./tizen-sdk.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const clientRoot = resolve(here, "..")
@@ -11,7 +12,12 @@ const wgtDir = resolve(clientRoot, "wgt")
 
 const flags = new Set(process.argv.slice(2))
 const skipBuild = flags.has("--skip-build")
-const profile = process.env.TIZEN_PROFILE ?? "sworm"
+const profile = process.env.TIZEN_PROFILE ?? "SwormHarbor"
+
+// Resolve one Tizen SDK and use its CLI for packaging, so signing always
+// matches the SDK that owns the `SwormHarbor` profile.
+const sdk = useTizenSdk()
+const tizenBin = sdk?.tizen ?? "tizen"
 
 function quote(value) {
   return /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
@@ -58,16 +64,17 @@ try {
 
   await syncTizen()
 
-  const version = runShell("tizen", ["version"])
+  const version = runShell(tizenBin, ["version"])
   if (version.status !== 0) {
     console.error("\n[package:wgt] Tizen CLI not found on PATH.")
     console.error("[package:wgt] Install Tizen Studio with a Samsung signing profile, then retry.")
     process.exit(1)
   }
+  if (sdk) console.log(`[package:wgt] Using Tizen SDK: ${sdk.name} (${sdk.tizen})`)
 
   mkdirSync(wgtDir, { recursive: true })
   // Package from wgt/ so the artifact lands there, then relocate if it went elsewhere.
-  const packaged = runShell("tizen", ["package", "-t", "wgt", "-s", profile, "--", distDir], {
+  const packaged = runShell(tizenBin, ["package", "-t", "wgt", "-s", profile, "--", distDir], {
     cwd: wgtDir,
   })
 

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from "react"
 import { setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
+import { applyTheme, DEFAULT_THEME_ID, THEME_PRESETS, type ThemePreset } from "@/lib/themes"
+import { setSetting, useSetting } from "@/lib/settings"
+import { useSyncStatus, type SyncStatus } from "@/lib/settingsSync"
 import { RoomNav } from "./shell/RoomNav"
 import { ROOM_NAV_KEYS, type RoomId } from "@/lib/rooms"
 import {
   fetchProviders,
   fetchSimklStatus,
+  remotePageUrl,
   simklConnect,
   simklDisconnect,
   simklPoll,
@@ -12,6 +16,7 @@ import {
   type ProvidersInfo,
   type SimklStatus,
 } from "@/lib/api"
+import { getRemoteCode, useRemoteStatus } from "@/lib/remoteHost"
 
 interface SettingsViewProps {
   onNavigate: (room: RoomId) => void
@@ -21,10 +26,37 @@ interface SettingsViewProps {
 
 const SIMKL_KEY = "settings-simkl"
 const SCAN_KEY = "settings-scan"
+const THEME_KEY = "theme"
+
+/** Focus keys for the theme picker, in preset order. */
+const THEME_FOCUS_KEYS = THEME_PRESETS.map((preset) => `theme-${preset.id}`)
+
+/** Chunk the preset row so the D-pad wraps into a tidy grid. */
+function chunkRows(keys: string[], size: number): string[][] {
+  const rows: string[][] = []
+  for (let i = 0; i < keys.length; i += size) rows.push(keys.slice(i, i + size))
+  return rows
+}
+
+const THEME_ROWS = chunkRows(THEME_FOCUS_KEYS, 4)
+
+/** Human-readable sync state for the Appearance section. */
+function syncLabel(sync: SyncStatus): string {
+  switch (sync.state) {
+    case "syncing":
+      return "Syncing…"
+    case "synced":
+      return "Synced with your SwormHarbor server."
+    case "error":
+      return "Saved on this device — server sync is offline."
+    default:
+      return "Saved on this device."
+  }
+}
 
 /**
  * Settings room: configured stream sources (read-only), the Simkl device-code
- * connection, and a library rescan. Sworm keeps all secrets on the backend, so
+ * connection, and a library rescan. SwormHarbor keeps all secrets on the backend, so
  * this screen only ever renders non-sensitive summaries.
  */
 export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) {
@@ -61,11 +93,26 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
     }
   }, [])
 
-  useScopeLayout("root", { mode: "grid", rows: [ROOM_NAV_KEYS, [SIMKL_KEY, SCAN_KEY]] })
+  const activeTheme = useSetting(THEME_KEY, DEFAULT_THEME_ID)
+  const sync = useSyncStatus()
+  const remoteStatus = useRemoteStatus()
+  // Capture the initial preset so focus lands on the active theme on mount
+  // without a later preset change yanking focus back from wherever it is.
+  const [initialTheme] = useState(activeTheme)
+
+  useScopeLayout("root", {
+    mode: "grid",
+    rows: [ROOM_NAV_KEYS, [SIMKL_KEY, SCAN_KEY], ...THEME_ROWS],
+  })
   useEffect(() => {
-    void setFocus(SIMKL_KEY)
-  }, [])
+    void setFocus(`theme-${initialTheme}`)
+  }, [initialTheme])
   useBackKey(() => onNavigate("home"))
+
+  const selectTheme = useCallback((id: string) => {
+    setSetting(THEME_KEY, id)
+    applyTheme(id)
+  }, [])
 
   const connected = status?.connected === true
 
@@ -165,9 +212,43 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
           {scanMessage && <p className="settings__hint">{scanMessage}</p>}
         </section>
 
+        <section className="settings__section" aria-label="Appearance">
+          <h2 className="settings__section-title">Appearance</h2>
+          <p className="settings__hint">
+            Harbor's eleven presets. {syncLabel(sync)}
+          </p>
+          <div className="themes__grid">
+            {THEME_PRESETS.map((preset) => (
+              <ThemeCard
+                key={preset.id}
+                preset={preset}
+                active={preset.id === activeTheme}
+                onSelect={() => selectTheme(preset.id)}
+              />
+            ))}
+          </div>
+        </section>
+
+        <section className="settings__section" aria-label="Remote">
+          <h2 className="settings__section-title">Phone remote</h2>
+          <p className="settings__hint">
+            Open the remote on your phone and enter this code for this TV.
+          </p>
+          {getRemoteCode() ? (
+            <p className="settings__code">{getRemoteCode()}</p>
+          ) : (
+            <p className="settings__status">
+              {remoteStatus === "error" ? "Remote unavailable." : "Starting the remote…"}
+            </p>
+          )}
+          <p className="settings__hint">
+            Open <span className="simkl__url">{remotePageUrl()}</span>
+          </p>
+        </section>
+
         <section className="settings__section" aria-label="About">
           <h2 className="settings__section-title">About</h2>
-          <p className="settings__hint">Sworm · direct play · Tizen 9.0</p>
+          <p className="settings__hint">SwormHarbor · direct play · Tizen 9.0</p>
         </section>
       </div>
     </div>
@@ -198,6 +279,42 @@ function ActionButton({
       onClick={onSelect}
     >
       {label}
+    </button>
+  )
+}
+
+function ThemeCard({
+  preset,
+  active,
+  onSelect,
+}: {
+  preset: ThemePreset
+  active: boolean
+  onSelect: () => void
+}) {
+  const { ref, focused } = useFocusable({
+    focusKey: `theme-${preset.id}`,
+    onEnterPress: onSelect,
+    accessibilityLabel: `Theme ${preset.name}`,
+  })
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-focused={focused}
+      data-active={active}
+      className="theme-card tv-focusable"
+      aria-pressed={active}
+      aria-label={`Theme ${preset.name}`}
+      onClick={onSelect}
+    >
+      <span className="theme-card__swatch" aria-hidden="true">
+        {preset.swatch.map((color) => (
+          <span key={color} className="theme-card__dot" style={{ background: color }} />
+        ))}
+      </span>
+      <span className="theme-card__name">{preset.name}</span>
+      <span className="theme-card__badge">{active ? "Active" : "Apply"}</span>
     </button>
   )
 }

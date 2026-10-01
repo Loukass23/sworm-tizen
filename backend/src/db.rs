@@ -73,6 +73,15 @@ CREATE TABLE IF NOT EXISTS provider_settings (
     updated_at  INTEGER NOT NULL
 );
 
+-- Client preferences synced across every device pointing at this server
+-- (theme preset, key bindings, UI prefs). Non-sensitive: provider secrets live
+-- in `provider_settings`.
+CREATE TABLE IF NOT EXISTS app_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS anime_cache (
     source      TEXT NOT NULL,
     external_id TEXT NOT NULL,

@@ -14,10 +14,10 @@
 
 use std::sync::Arc;
 
-use sworm_rank_wasm::types::{
+use swormharbor_rank_wasm::types::{
     AudioCodec, ParsedStream, ScoreOptions, ScoredStream, Stream, TrustOptions,
 };
-use sworm_rank_wasm::{parser, scoring, trust};
+use swormharbor_rank_wasm::{parser, scoring, trust};
 
 use super::stremio::{best_match, StremioAddon};
 use super::{DebridProvider, Provider, ResolvedStream, Resolver, StreamEntry};
@@ -57,7 +57,7 @@ pub fn build_target_id(
 }
 
 // ---------------------------------------------------------------------------
-// Harbor-core ranking (shared with the client via `sworm-rank-wasm`)
+// Harbor-core ranking (shared with the client via `swormharbor-rank-wasm`)
 // ---------------------------------------------------------------------------
 
 /// Build trust options for the shared trust gate from a resolve target.
@@ -93,7 +93,7 @@ pub fn score_options(active_debrids: Vec<String>) -> ScoreOptions {
     }
 }
 
-/// Map a Sworm debrid provider id onto Harbor's `DebridSlug` used by the ranker.
+/// Map a SwormHarbor debrid provider id onto Harbor's `DebridSlug` used by the ranker.
 pub fn debrid_slugs(id: &str) -> Vec<String> {
     match id {
         "torbox" => vec!["tb".to_owned()],
@@ -112,7 +112,7 @@ fn is_cached(stream: &ScoredStream, active_debrids: &[String]) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Sworm TV-playability guard
+// SwormHarbor TV-playability guard
 // ---------------------------------------------------------------------------
 
 /// Largest release we will hand to this panel. Remuxes routinely exceed 50–80 GB
@@ -203,7 +203,7 @@ pub fn rank_entries(
 
     // Best-first for the caller: cached releases first (they resolve instantly),
     // then by score. Mirrors the ranker's own preference without relying on
-    // addon priority, which Sworm does not set.
+    // addon priority, which SwormHarbor does not set.
     ranked.sort_by(|a, b| {
         let cached_a = is_cached(a, &score_opts.active_debrids);
         let cached_b = is_cached(b, &score_opts.active_debrids);

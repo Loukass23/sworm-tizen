@@ -1,6 +1,6 @@
-# Sworm → Harbor / Kroma Execution Roadmap
+# SwormHarbor → Harbor / Kroma Execution Roadmap
 
-Sequential, phase-by-phase plan to take Sworm to its target state: an immersive
+Sequential, phase-by-phase plan to take SwormHarbor to its target state: an immersive
 **Harbor** UI, **Kroma**-grade performance, and full tracking integration on
 Samsung Tizen 9.0 (low-power ARM).
 

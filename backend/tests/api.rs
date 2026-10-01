@@ -1,9 +1,9 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{get, harness, post_json};
+use common::{get, harness, post_json, put_json};
 use serde_json::Value;
-use sworm_backend::{providers, scanner};
+use swormharbor_backend::{providers, scanner};
 
 #[tokio::test]
 async fn scan_indexes_movies_and_series() {
@@ -541,4 +541,68 @@ async fn providers_summarises_configured_sources() {
     assert_eq!(v["torbox_configured"], true);
     // Secrets must never be echoed back to the client.
     assert!(!String::from_utf8_lossy(&body).contains("super-secret"));
+}
+
+#[tokio::test]
+async fn app_settings_round_trip() {
+    let h = harness().await;
+
+    // Empty to start.
+    let (status, body) = get(&h.router, "/api/v1/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["settings"], serde_json::json!({}));
+
+    // Upsert two keys.
+    let (status, body) = put_json(
+        &h.router,
+        "/api/v1/settings",
+        r#"{"theme":"nord","region":"US"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["settings"]["theme"], "nord");
+
+    // They persist and are readable back.
+    let (status, body) = get(&h.router, "/api/v1/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["settings"]["theme"], "nord");
+    assert_eq!(v["settings"]["region"], "US");
+
+    // A second write overwrites one key and leaves the other.
+    let (status, _) = put_json(&h.router, "/api/v1/settings", r#"{"theme":"noir"}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get(&h.router, "/api/v1/settings").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["settings"]["theme"], "noir");
+    assert_eq!(v["settings"]["region"], "US");
+}
+
+#[tokio::test]
+async fn remote_room_returns_a_pairing_code() {
+    let h = harness().await;
+
+    let (status, body) = post_json(&h.router, "/api/v1/remote/room", "{}").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let code = v["code"].as_str().unwrap().to_owned();
+    assert_eq!(code.len(), 6);
+    assert!(code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+
+    // Each TV session gets a distinct room.
+    let (_, body) = post_json(&h.router, "/api/v1/remote/room", "{}").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_ne!(v["code"].as_str().unwrap(), code);
+}
+
+#[tokio::test]
+async fn remote_phone_page_is_served() {
+    let h = harness().await;
+    let (status, body) = get(&h.router, "/remote").await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("SwormHarbor Remote"));
+    assert!(html.contains("/api/remote"));
 }

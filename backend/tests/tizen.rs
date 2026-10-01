@@ -3,7 +3,7 @@ mod common;
 use axum::http::StatusCode;
 use common::{get, harness, post_json};
 use serde_json::Value;
-use sworm_backend::scanner;
+use swormharbor_backend::scanner;
 
 #[tokio::test]
 async fn preview_outputs_samsung_schema() {

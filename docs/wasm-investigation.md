@@ -1,13 +1,13 @@
 # Tizen WebAssembly investigation
 
-Findings from researching Samsung's Tizen WASM capabilities against Sworm's
+Findings from researching Samsung's Tizen WASM capabilities against SwormHarbor's
 media pipeline, and how the WASM ranking engine fits the decoupled architecture.
 
 ## TL;DR / recommendation
 
 - **Keep AVPlay as the player engine.** The native `webapis.avplay` path
   hardware-decodes H.264/H.265 over direct HTTPS byte-range streams — exactly
-  what Sworm needs. A WASM-based player would be a large regression in effort and
+  what SwormHarbor needs. A WASM-based player would be a large regression in effort and
   reliability.
 - **Standard WebAssembly runs on the target.** Tizen 9.0's web engine is
   Chromium M120, so a plain `wasm32-unknown-unknown` module loads and runs with
@@ -18,11 +18,11 @@ media pipeline, and how the WASM ranking engine fits the decoupled architecture.
 - **The Samsung `Tizen WASM Player` API is not adopted.** It feeds *elementary*
   A/V packets to the hardware decoder and requires the app to demux containers
   itself (e.g. an FFmpeg/WASM pipeline). It only pays off for codecs AVPlay
-  cannot hardware-decode (AV1, RTP/RTSP) — none of which are in Sworm's path.
+  cannot hardware-decode (AV1, RTP/RTSP) — none of which are in SwormHarbor's path.
 
 ## What Tizen offers
 
-| Capability | Applies to Sworm? |
+| Capability | Applies to SwormHarbor? |
 | --- | --- |
 | Standard WebAssembly (Chromium M120) | **Yes** — on-device compute with no special SDK |
 | `Tizen WASM Player` (elementary-stream API) | **No** — needs a WASM demux pipeline; redundant vs AVPlay |
@@ -49,7 +49,7 @@ Key references (Samsung Developer):
 ### One implementation, two consumers
 
 - **Backend (native rlib):** `backend/src/providers/streams.rs` calls
-  `sworm_rank_wasm::{parser, trust, scoring}` directly to rank stream candidates
+  `swormharbor_rank_wasm::{parser, trust, scoring}` directly to rank stream candidates
   before debrid routing, and `backend/src/api/media.rs` uses the same parser for
   the info overlay's metadata. There is no second ranking implementation in the
   backend.
@@ -62,12 +62,12 @@ Key references (Samsung Developer):
 To avoid a `wasm-bindgen` / `wasm-pack` toolchain (keeping the build a plain
 `cargo build --target wasm32-unknown-unknown`), the module exposes a
 dependency-free JSON ABI: the host writes a UTF-8 JSON request into exported
-linear memory (`sworm_alloc`), calls an export, and reads a length-prefixed JSON
+linear memory (`swormharbor_alloc`), calls an export, and reads a length-prefixed JSON
 response. Response frame: `u32_le(payload_len) || {"ok":true,"value":…}`. The
-host supplies the `env.sworm_now_ms` import (the module has no clock).
+host supplies the `env.swormharbor_now_ms` import (the module has no clock).
 
 - Build: `pnpm build:wasm`
-  (`cargo build --release --target wasm32-unknown-unknown -p sworm-rank-wasm`).
+  (`cargo build --release --target wasm32-unknown-unknown -p swormharbor-rank-wasm`).
 - Artifact: `client/src/wasm/rank.wasm` (bundled by Vite via `?url`).
 
 ### Where it is used on the client

@@ -308,7 +308,7 @@ async fn resolve_remote(
 /// description).
 pub(crate) fn stream_meta(stream: &ResolvedStream) -> StreamMeta {
     // Reuse the shared harbor-core parser rather than a second backend copy.
-    let parsed = sworm_rank_wasm::parser::parse_stream(sworm_rank_wasm::types::Stream {
+    let parsed = swormharbor_rank_wasm::parser::parse_stream(swormharbor_rank_wasm::types::Stream {
         name: stream.name.clone(),
         title: stream.description.clone(),
         description: stream.description.clone(),

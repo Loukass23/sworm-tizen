@@ -27,17 +27,17 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Self {
         Self {
-            bind: std::env::var("SWORM_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_owned()),
-            media_root: env_path("SWORM_MEDIA_ROOT", "/data/media"),
-            db_path: env_path("SWORM_DB_PATH", "sworm.db"),
-            client_dist: env_path("SWORM_CLIENT_DIST", "/app/public"),
+            bind: std::env::var("SWORMHARBOR_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_owned()),
+            media_root: env_path("SWORMHARBOR_MEDIA_ROOT", "/data/media"),
+            db_path: env_path("SWORMHARBOR_DB_PATH", "swormharbor.db"),
+            client_dist: env_path("SWORMHARBOR_CLIENT_DIST", "/app/public"),
             rescan_interval: Duration::from_secs(
-                std::env::var("SWORM_RESCAN_INTERVAL")
+                std::env::var("SWORMHARBOR_RESCAN_INTERVAL")
                     .ok()
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(60),
             ),
-            ffprobe: std::env::var("SWORM_FFPROBE").ok().and_then(|raw| {
+            ffprobe: std::env::var("SWORMHARBOR_FFPROBE").ok().and_then(|raw| {
                 let v = raw.trim();
                 if v.is_empty() || v == "0" {
                     None
@@ -47,7 +47,7 @@ impl Config {
                     Some(v.to_owned())
                 }
             }),
-            public_url: std::env::var("SWORM_PUBLIC_URL")
+            public_url: std::env::var("SWORMHARBOR_PUBLIC_URL")
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
             simkl_client_id: std::env::var("SIMKL_CLIENT_ID")

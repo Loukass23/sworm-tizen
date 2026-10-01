@@ -36,7 +36,7 @@ export function Hero({ item }: HeroProps) {
   const debounced = useDebouncedValue(item, HERO_DEBOUNCE_MS)
   const key = debounced?.imdb_id ?? null
   const url = debounced?.backdrop_url ?? null
-  const title = debounced?.name ?? "Sworm"
+  const title = debounced?.name ?? "SwormHarbor"
 
   const [layers, setLayers] = useState<Layers>(() => ({ a: url, b: null, frontA: true }))
   const lastKeyRef = useRef<string | null>(key)

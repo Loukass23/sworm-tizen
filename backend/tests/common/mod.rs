@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
-use sworm_backend::{app, config::Config, db::Database, AppState};
+use swormharbor_backend::{app, config::Config, db::Database, AppState};
 use tower::ServiceExt;
 
 pub struct TestHarness {
@@ -36,6 +36,7 @@ pub async fn harness() -> TestHarness {
         db: db.clone(),
         config: config.clone(),
         http: reqwest::Client::new(),
+        remote: swormharbor_backend::RemoteHub::new(),
     };
 
     TestHarness {
@@ -72,6 +73,16 @@ pub async fn get_with_range(
 pub async fn post_json(router: &axum::Router, uri: &str, body: &str) -> (StatusCode, Bytes) {
     let req = Request::builder()
         .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    send(router, req).await
+}
+
+pub async fn put_json(router: &axum::Router, uri: &str, body: &str) -> (StatusCode, Bytes) {
+    let req = Request::builder()
+        .method("PUT")
         .uri(uri)
         .header("content-type", "application/json")
         .body(Body::from(body.to_owned()))

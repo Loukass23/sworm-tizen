@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, "../..")
 const crate = resolve(root, "modules/rank-wasm")
-const wasm = resolve(root, "target/wasm32-unknown-unknown/release/sworm_rank_wasm.wasm")
+const wasm = resolve(root, "target/wasm32-unknown-unknown/release/swormharbor_rank_wasm.wasm")
 const destDir = resolve(here, "../src/wasm")
 const dest = resolve(destDir, "rank.wasm")
 

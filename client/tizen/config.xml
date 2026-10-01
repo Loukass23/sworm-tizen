@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-    id="http://sworm.local/Sworm" version="0.1.0" viewmodes="maximized">
+    id="http://swormharbor.local/SwormHarbor" version="0.1.0" viewmodes="maximized">
     <access origin="*" subdomains="true" />
 
-    <tizen:application id="SwormApp23.Sworm" package="SwormApp23" required_version="9.0" />
+    <tizen:application id="SwormHarborApp.SwormHarbor" package="SwormHarborApp" required_version="9.0" />
 
-    <name>Sworm</name>
-    <description>Sworm thin client for Samsung Smart TV.</description>
+    <name>SwormHarbor</name>
+    <description>SwormHarbor thin client for Samsung Smart TV.</description>
     <icon src="icon.png" />
     <content src="index.html" />
-    <author href="http://sworm.local" email="admin@sworm.local">Sworm</author>
+    <author href="http://swormharbor.local" email="admin@swormharbor.local">SwormHarbor</author>
 
     <feature name="http://tizen.org/feature/screen.size.all" />
     <feature name="http://tizen.org/feature/network.internet" />
@@ -18,7 +18,7 @@
 
     <!-- Smart Hub "Dynamic Preview": served by the Rust backend. The IP is a
          placeholder replaced at build time by scripts/tizen-sync.mjs from the
-         SWORM_SERVER_IP environment variable. -->
+         SWORMHARBOR_SERVER_IP environment variable. -->
     <tizen:metadata key="http://samsung.com/tv/metadata/use.preview"
         value="http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json" />
 

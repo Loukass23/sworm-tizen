@@ -102,9 +102,12 @@ pub async fn catalog(
     Ok(Json(json!({ "items": items })))
 }
 
-/// Fetch a catalog's items. Prefers the default metadata addon (Cinemeta) and
-/// falls back to the configured addons, which may own addon-generated catalog
-/// rows surfaced by [`list`]. Returns an empty list when nothing answers.
+/// Fetch a catalog's items. Cinemeta owns the curated dashboard rows and is
+/// consulted first for those; any other id is an addon-declared catalog and is
+/// asked of the configured addons first. Cinemeta is only consulted for ids it
+/// actually declares, because it answers *any* id with its default list — which
+/// would otherwise shadow every addon catalog. Returns an empty list when
+/// nothing answers.
 async fn fetch_catalog(
     state: &AppState,
     media_type: &str,
@@ -112,11 +115,13 @@ async fn fetch_catalog(
 ) -> AppResult<Vec<providers::stremio::Meta>> {
     let transport = Arc::new(ReqwestTransport::new(state.http.clone()));
 
-    let primary = StremioAddon::new(providers::DEFAULT_META_ADDON, transport.clone());
-    if let Ok(metas) = primary.catalog(media_type, id).await
-        && !metas.is_empty()
-    {
-        return Ok(metas);
+    if cinemeta_owns(media_type, id) {
+        let primary = StremioAddon::new(providers::DEFAULT_META_ADDON, transport.clone());
+        if let Ok(metas) = primary.catalog(media_type, id).await
+            && !metas.is_empty()
+        {
+            return Ok(metas);
+        }
     }
 
     let settings = providers::load_settings(&state.db).await;
@@ -130,6 +135,13 @@ async fn fetch_catalog(
     }
 
     Ok(Vec::new())
+}
+
+/// Whether Cinemeta declares this catalog id (the curated dashboard rows).
+fn cinemeta_owns(media_type: &str, id: &str) -> bool {
+    CATALOG_ROWS
+        .iter()
+        .any(|(kind, row_id, _)| *kind == media_type && *row_id == id)
 }
 
 /// `GET /api/v1/catalog/{media_type}/{id}/meta` — full meta (+ episodes).
@@ -502,6 +514,15 @@ fn catalog_item(meta: &providers::stremio::Meta) -> Value {
 mod tests {
     use super::*;
     use crate::providers::stremio::{Meta, MetaVideo};
+
+    #[test]
+    fn cinemeta_owns_only_the_curated_rows() {
+        assert!(cinemeta_owns("movie", "top"));
+        assert!(cinemeta_owns("series", "imdbRating"));
+        // Addon-declared catalogs and unknown ids are not Cinemeta's.
+        assert!(!cinemeta_owns("movie", "demo"));
+        assert!(!cinemeta_owns("tv", "top"));
+    }
 
     fn sample() -> Meta {
         Meta {

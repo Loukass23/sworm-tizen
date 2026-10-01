@@ -1,23 +1,23 @@
 services:
-  sworm:
+  swormharbor:
     build:
       context: .
       dockerfile: Dockerfile
-    image: sworm:latest
-    container_name: sworm
+    image: swormharbor:latest
+    container_name: swormharbor
     restart: unless-stopped
 
     ports:
       - "8080:8080"
 
     environment:
-      SWORM_BIND: "0.0.0.0:8080"
-      SWORM_MEDIA_ROOT: "/media"
-      SWORM_DB_PATH: "/data/sworm.db"
-      SWORM_CLIENT_DIST: "/app/public"
+      SWORMHARBOR_BIND: "0.0.0.0:8080"
+      SWORMHARBOR_MEDIA_ROOT: "/media"
+      SWORMHARBOR_DB_PATH: "/data/swormharbor.db"
+      SWORMHARBOR_CLIENT_DIST: "/app/public"
       # Replace <YOUR_LAN_IP> with the host's LAN IP so Smart Hub preview
       # tiles (image_url / stream URLs) resolve from the TV.
-      SWORM_PUBLIC_URL: "http://192.168.178.89:8080"
+      SWORMHARBOR_PUBLIC_URL: "http://192.168.178.89:8080"
       RUST_LOG: "info"
       # Provider config interpolated from the (gitignored) root .env so the
       # container can resolve streams without baking secrets into the image.
@@ -26,7 +26,7 @@ services:
 
     volumes:
       - /media:/media:ro
-      - /srv/sworm/data:/data:rw
+      - /srv/swormharbor/data:/data:rw
 
     healthcheck:
       test: [ "CMD", "curl", "-fsS", "http://127.0.0.1:8080/health" ]

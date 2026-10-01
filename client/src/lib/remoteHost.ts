@@ -1,0 +1,175 @@
+import { useSyncExternalStore } from "react"
+import { apiWebSocketUrl, createRemoteRoom } from "./api"
+
+/**
+ * Companion-remote host (the TV side).
+ *
+ * On boot the TV opens a pairing room (`POST /api/v1/remote/room`) and connects
+ * a host WebSocket to the relay. The phone joins the same room and sends
+ * commands; the TV publishes playback snapshots so the phone can show
+ * now-playing and progress. The wire protocol mirrors Harbor's
+ * (`src/lib/remote/protocol.ts`).
+ */
+
+export const REMOTE_PROTO = 1
+
+export type RemoteNavKey = "up" | "down" | "left" | "right" | "select" | "back"
+
+export type RemoteCommand =
+  | { action: "play" }
+  | { action: "pause" }
+  | { action: "toggle" }
+  | { action: "seek"; positionSec: number }
+  | { action: "nav"; key: RemoteNavKey }
+  | { action: "openSearch" }
+  | { action: "ping" }
+
+export interface RemoteSnapshot {
+  proto: number
+  idle: boolean
+  mediaTitle: string | null
+  positionSec: number
+  durationSec: number
+  playing: boolean
+  updatedAt: number
+}
+
+export type RemoteStatus = "idle" | "connecting" | "connected" | "error"
+
+/** A handler returns true when it has consumed the command. */
+export type RemoteCommandHandler = (command: RemoteCommand) => boolean
+
+const RECONNECT_MS = 3000
+
+const NAV_TO_DOM_KEY: Record<RemoteNavKey, string> = {
+  up: "ArrowUp",
+  down: "ArrowDown",
+  left: "ArrowLeft",
+  right: "ArrowRight",
+  select: "Enter",
+  back: "Escape",
+}
+
+let socket: WebSocket | null = null
+let code: string | null = null
+let status: RemoteStatus = "idle"
+let started = false
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+const statusListeners = new Set<() => void>()
+const commandHandlers = new Set<RemoteCommandHandler>()
+
+function setStatus(next: RemoteStatus): void {
+  if (status === next) return
+  status = next
+  for (const listener of statusListeners) listener()
+}
+
+export function idleSnapshot(): RemoteSnapshot {
+  return {
+    proto: REMOTE_PROTO,
+    idle: true,
+    mediaTitle: null,
+    positionSec: 0,
+    durationSec: 0,
+    playing: false,
+    updatedAt: Date.now(),
+  }
+}
+
+export function getRemoteCode(): string | null {
+  return code
+}
+
+export function getRemoteStatus(): RemoteStatus {
+  return status
+}
+
+export function subscribeRemoteStatus(listener: () => void): () => void {
+  statusListeners.add(listener)
+  return () => {
+    statusListeners.delete(listener)
+  }
+}
+
+export function useRemoteStatus(): RemoteStatus {
+  return useSyncExternalStore(subscribeRemoteStatus, getRemoteStatus, getRemoteStatus)
+}
+
+export function subscribeRemoteCommands(handler: RemoteCommandHandler): () => void {
+  commandHandlers.add(handler)
+  return () => {
+    commandHandlers.delete(handler)
+  }
+}
+
+function dispatch(command: RemoteCommand): void {
+  for (const handler of commandHandlers) {
+    if (handler(command)) return
+  }
+}
+
+/** Parse and dispatch a raw host-socket message. Exposed for tests. */
+export function handleRemoteMessage(raw: string): void {
+  let message: { t?: string; command?: RemoteCommand }
+  try {
+    message = JSON.parse(raw) as typeof message
+  } catch {
+    return
+  }
+  if (message.t === "cmd" && message.command) dispatch(message.command)
+}
+
+/** Push the current playback state to every connected phone. */
+export function publishSnapshot(snapshot: RemoteSnapshot): void {
+  if (typeof WebSocket === "undefined" || socket?.readyState !== WebSocket.OPEN) return
+  socket.send(JSON.stringify({ t: "snapshot", snapshot }))
+}
+
+/** Turn a phone navigation command into the keyboard event the nav layer reads. */
+export function dispatchNavKey(key: RemoteNavKey): void {
+  if (typeof window === "undefined") return
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: NAV_TO_DOM_KEY[key],
+      bubbles: true,
+      cancelable: true,
+    }),
+  )
+}
+
+function scheduleReconnect(): void {
+  if (!started || reconnectTimer != null) return
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    connect()
+  }, RECONNECT_MS)
+}
+
+function connect(): void {
+  if (!code || typeof WebSocket === "undefined") return
+  setStatus("connecting")
+  const url = apiWebSocketUrl(`/api/remote?role=host&code=${encodeURIComponent(code)}`)
+  socket = new WebSocket(url)
+  socket.onopen = () => setStatus("connected")
+  socket.onmessage = (event) => handleRemoteMessage(String(event.data))
+  socket.onclose = () => {
+    setStatus("error")
+    scheduleReconnect()
+  }
+  socket.onerror = () => setStatus("error")
+}
+
+/** Open the TV's pairing room and connect the host socket. Idempotent. */
+export async function initRemoteHost(): Promise<void> {
+  if (started || typeof WebSocket === "undefined") return
+  started = true
+  setStatus("connecting")
+  try {
+    code = await createRemoteRoom()
+    connect()
+  } catch {
+    setStatus("error")
+    started = false
+  }
+}

@@ -293,13 +293,13 @@ function handleKeyDown(event: KeyboardEvent): void {
 }
 
 interface NavGlobal extends Window {
-  __swormNavBound?: boolean
+  __swormharborNavBound?: boolean
 }
 
 if (typeof window !== "undefined") {
   const target = window as NavGlobal
-  if (!target.__swormNavBound) {
-    target.__swormNavBound = true
+  if (!target.__swormharborNavBound) {
+    target.__swormharborNavBound = true
     window.addEventListener("keydown", handleKeyDown)
   }
 }
@@ -429,6 +429,85 @@ export function useInfoKey(handler: () => void): void {
         event.stopPropagation()
         handlerRef.current()
       }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+}
+
+/**
+ * Hardware media-transport and colour-key actions. Names mirror Harbor's hotkey
+ * actions (Stream switcher, Stats/Info, Fullscreen, tracks), adapted to the
+ * Tizen remote's dedicated keys.
+ */
+export type MediaAction =
+  | "playPause"
+  | "stop"
+  | "rewind"
+  | "fastForward"
+  | "red"
+  | "green"
+  | "yellow"
+  | "blue"
+
+/** Tizen media/colour keyCodes → action. Matched before the DOM key name. */
+export const MEDIA_KEY_CODES: Record<number, MediaAction> = {
+  415: "playPause", // MediaPlayPause
+  19: "playPause", // Pause (some panels)
+  413: "stop", // Stop
+  412: "rewind", // Rewind
+  417: "fastForward", // Fast-forward
+  403: "red", // ColorF0Red
+  404: "green", // ColorF1Green
+  405: "yellow", // ColorF2Yellow
+  406: "blue", // ColorF3Blue
+}
+
+/** DOM `event.key` fallbacks for panels that report names instead of keyCodes. */
+export const MEDIA_KEY_NAMES: Record<string, MediaAction> = {
+  MediaPlayPause: "playPause",
+  MediaPlay: "playPause",
+  MediaPause: "playPause",
+  Pause: "playPause",
+  Stop: "stop",
+  MediaStop: "stop",
+  MediaRewind: "rewind",
+  Rewind: "rewind",
+  MediaFastForward: "fastForward",
+  FastForward: "fastForward",
+  ColorF0Red: "red",
+  ColorF1Green: "green",
+  ColorF2Yellow: "yellow",
+  ColorF3Blue: "blue",
+}
+
+/** Resolve an incoming keydown to a media action, or null. */
+export function mediaActionFor(keyCode: number, key: string): MediaAction | null {
+  return MEDIA_KEY_CODES[keyCode] ?? MEDIA_KEY_NAMES[key] ?? null
+}
+
+export type MediaKeyHandlers = Partial<Record<MediaAction, () => void>>
+
+/**
+ * Registers global handlers for the hardware media-transport and colour keys.
+ * Missing handlers are ignored, so a screen only binds the keys it supports.
+ */
+export function useMediaKeys(handlers: MediaKeyHandlers): void {
+  const handlersRef = useRef(handlers)
+
+  useEffect(() => {
+    handlersRef.current = handlers
+  }, [handlers])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = mediaActionFor(event.keyCode, event.key)
+      if (!action) return
+      const handler = handlersRef.current[action]
+      if (!handler) return
+      event.preventDefault()
+      event.stopPropagation()
+      handler()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)

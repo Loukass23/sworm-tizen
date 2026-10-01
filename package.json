@@ -1,5 +1,5 @@
 {
-  "name": "sworm",
+  "name": "swormharbor",
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@10.22.0",
@@ -7,19 +7,19 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev:client": "pnpm --filter sworm-client dev",
-    "build:client": "pnpm --filter sworm-client build",
-    "lint:client": "pnpm --filter sworm-client lint",
-    "test:client": "pnpm --filter sworm-client test",
+    "dev:client": "pnpm --filter swormharbor-client dev",
+    "build:client": "pnpm --filter swormharbor-client build",
+    "lint:client": "pnpm --filter swormharbor-client lint",
+    "test:client": "pnpm --filter swormharbor-client test",
     "test:server": "cargo test --manifest-path backend/Cargo.toml",
     "dev:server": "cargo run --manifest-path backend/Cargo.toml",
     "build:server": "cargo build --release --manifest-path backend/Cargo.toml",
-    "build:tizen": "pnpm --filter sworm-client build:tizen",
+    "build:tizen": "pnpm --filter swormharbor-client build:tizen",
     "build:wasm": "node client/scripts/build-wasm.mjs",
-    "package:wgt": "pnpm --filter sworm-client package:wgt",
-    "deploy:tizen": "pnpm --filter sworm-client deploy:tizen",
-    "launch:tizen": "pnpm --filter sworm-client launch:tizen",
-    "reinstall:tizen": "pnpm --filter sworm-client reinstall:tizen",
-    "uninstall:tizen": "pnpm --filter sworm-client uninstall:tizen"
+    "package:wgt": "pnpm --filter swormharbor-client package:wgt",
+    "deploy:tizen": "pnpm --filter swormharbor-client deploy:tizen",
+    "launch:tizen": "pnpm --filter swormharbor-client launch:tizen",
+    "reinstall:tizen": "pnpm --filter swormharbor-client reinstall:tizen",
+    "uninstall:tizen": "pnpm --filter swormharbor-client uninstall:tizen"
   }
 }

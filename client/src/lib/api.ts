@@ -159,6 +159,22 @@ async function requestPost<T>(url: string, body: unknown): Promise<T> {
   return (await response.json()) as T
 }
 
+/** PUT a JSON body. Used by the settings sync store. */
+async function requestPut<T>(url: string, body: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, url)
+  }
+  if (!response.ok) throw new ApiError(response.status, url)
+  return (await response.json()) as T
+}
+
 export function fetchLibrary(params: LibraryQuery): Promise<LibraryPage> {
   return requestWithRetry<LibraryPage>(`${BASE_URL}/api/v1/library${buildQuery(params)}`)
 }
@@ -539,6 +555,53 @@ export interface ProvidersInfo {
 /** Configured stream sources, summarised for the Settings room. */
 export function fetchProviders(): Promise<ProvidersInfo> {
   return requestWithRetry<ProvidersInfo>(`${BASE_URL}/api/v1/providers`)
+}
+
+/**
+ * Fetch the synced client preferences (theme preset, key bindings, UI prefs).
+ * The backend is the sync point shared by every device pointed at this server.
+ */
+export function fetchAppSettings(): Promise<Record<string, string>> {
+  return requestWithRetry<{ settings: Record<string, string> }>(
+    `${BASE_URL}/api/v1/settings`,
+  ).then((payload) => payload.settings ?? {})
+}
+
+/** Persist client preferences to the server (upsert). */
+export async function saveAppSettings(
+  settings: Record<string, string>,
+): Promise<Record<string, string>> {
+  const payload = await requestPut<{ settings: Record<string, string> }>(
+    `${BASE_URL}/api/v1/settings`,
+    settings,
+  )
+  return payload.settings ?? {}
+}
+
+/** Absolute backend base URL (an empty base falls back to the document origin). */
+export function apiBaseUrl(): string {
+  if (BASE_URL) return BASE_URL
+  if (typeof window !== "undefined" && window.location.protocol.startsWith("http")) {
+    return window.location.origin
+  }
+  return ""
+}
+
+/** Build a WebSocket URL for a backend path (e.g. `/api/remote`). */
+export function apiWebSocketUrl(path: string): string {
+  const origin = apiBaseUrl() || "http://127.0.0.1:8080"
+  return origin.replace(/^http/, "ws") + path
+}
+
+/** Open a companion-remote room and return its pairing code. */
+export async function createRemoteRoom(): Promise<string> {
+  const payload = await requestPost<{ code: string }>(`${BASE_URL}/api/v1/remote/room`, {})
+  return payload.code
+}
+
+/** Absolute URL of the phone remote page. */
+export function remotePageUrl(): string {
+  return (apiBaseUrl() || "http://127.0.0.1:8080") + "/remote"
 }
 
 /** Trigger a library rescan. Fire-and-forget: a failure must not break the UI. */

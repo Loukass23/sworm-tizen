@@ -216,7 +216,7 @@ function Spotlight({ item }: { item: CatalogItem | null }) {
         </div>
       ) : (
         <div className="spotlight__meta">
-          <h1 className="spotlight__title">Sworm</h1>
+          <h1 className="spotlight__title">SwormHarbor</h1>
           <p className="spotlight__subtitle">direct play · tizen 9.0</p>
         </div>
       )}

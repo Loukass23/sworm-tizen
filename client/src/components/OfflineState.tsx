@@ -18,7 +18,7 @@ export function OfflineState({ onRetry }: OfflineStateProps) {
 
   return (
     <div className="offline" role="alert" aria-label="Server unreachable">
-      <p className="offline__title">Can’t reach the Sworm server</p>
+      <p className="offline__title">Can’t reach the SwormHarbor server</p>
       <p className="offline__message">
         Check that the backend is running and on the same network, then retry.
       </p>

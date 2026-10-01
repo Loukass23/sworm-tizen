@@ -6,6 +6,7 @@ pub mod error;
 pub mod guess;
 pub mod models;
 pub mod providers;
+pub mod remote;
 pub mod scanner;
 pub mod simkl;
 
@@ -20,6 +21,7 @@ use tower_http::trace::TraceLayer;
 pub use config::Config;
 pub use db::Database;
 pub use error::{AppError, AppResult};
+pub use remote::RemoteHub;
 
 /// Shared application state, cheap to clone.
 #[derive(Clone)]
@@ -27,6 +29,7 @@ pub struct AppState {
     pub db: Database,
     pub config: Arc<Config>,
     pub http: reqwest::Client,
+    pub remote: RemoteHub,
 }
 
 /// Build the full router: API routes + SPA static fallback.

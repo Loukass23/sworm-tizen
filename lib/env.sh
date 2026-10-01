@@ -21,9 +21,9 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 
 # 2. Export the variables (ignoring comments)
-echo "Loading Sworm environment variables..."
+echo "Loading SwormHarbor environment variables..."
 set -a
 source "$ENV_FILE"
 set +a
 
-echo "✅  Environment loaded. (SWORM_PUBLIC_URL: $SWORM_PUBLIC_URL)"
+echo "✅  Environment loaded. (SWORMHARBOR_PUBLIC_URL: $SWORMHARBOR_PUBLIC_URL)"

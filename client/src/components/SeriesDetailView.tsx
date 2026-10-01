@@ -8,6 +8,7 @@ import {
   type CatalogItem,
   type Playable,
 } from "@/lib/api"
+import { Artwork } from "./Artwork"
 
 interface SeriesDetailViewProps {
   item: CatalogItem
@@ -62,6 +63,11 @@ export function SeriesDetailView({ item, onPlay, onBack }: SeriesDetailViewProps
     () => (detail ? detail.episodes.filter((e) => (e.season ?? 1) === activeSeason) : []),
     [detail, activeSeason],
   )
+
+  // Prefer the full meta response, but fall back to the grid item's fields so
+  // the header stays populated while `detail` is still loading.
+  const rating = detail?.rating ?? item.rating ?? null
+  const genres = detail?.genres?.length ? detail.genres : (item.genres ?? [])
 
   const episodeRows: CatalogEpisode[][] = []
   for (let i = 0; i < episodes.length; i += EPISODE_COLS) {
@@ -141,11 +147,24 @@ export function SeriesDetailView({ item, onPlay, onBack }: SeriesDetailViewProps
       <div className="detail__content">
         <h1 className="detail__title">{item.name}</h1>
         <div className="detail__badges">
+          {rating != null && <span className="badge badge--rating">★ {rating.toFixed(1)}</span>}
           {item.year != null && <span className="badge">{item.year}</span>}
           <span className="badge">Series</span>
+          {detail?.runtime && <span className="badge">{detail.runtime}</span>}
+          {genres.map((genre) => (
+            <span key={genre} className="badge badge--genre">
+              {genre}
+            </span>
+          ))}
           {detail && <span className="badge">{detail.episodes.length} episodes</span>}
         </div>
         {item.description && <p className="detail__overview">{item.description}</p>}
+        {detail?.cast && detail.cast.length > 0 && (
+          <p className="detail__cast">
+            <span className="detail__cast-label">Cast</span>
+            {detail.cast.slice(0, 8).join(", ")}
+          </p>
+        )}
 
         {loading && <p className="detail__status">Loading episodes…</p>}
         {error && <p className="detail__status">Could not load episodes for this series.</p>}
@@ -270,14 +289,11 @@ function EpisodeCard({
       aria-label={label}
       onClick={() => onSelect(episode)}
     >
-      <div className="episode-card__thumb">
-        {episode.thumbnail && (
-          <img src={episode.thumbnail} alt="" loading="lazy" decoding="async" />
-        )}
+      <Artwork className="episode-card__thumb" src={episode.thumbnail} title={episode.title}>
         <svg className="episode-card__play" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M8 5v14l11-7z" fill="currentColor" />
         </svg>
-      </div>
+      </Artwork>
       <div className="episode-card__label">{label}</div>
     </div>
   )

@@ -256,6 +256,14 @@ pub struct Meta {
     pub release_info: Option<String>,
     pub description: Option<String>,
     pub year: Option<i64>,
+    /// IMDb rating as surfaced by Cinemeta (`imdbRating`, e.g. `8.8`).
+    pub imdb_rating: Option<f64>,
+    /// Genre labels (`genres`), used for the detail page's genre chips.
+    pub genres: Vec<String>,
+    /// Top-billed cast (`cast`), used for the detail page's cast line.
+    pub cast: Vec<String>,
+    /// Human runtime label (`runtime`, e.g. `136 min`) when the addon provides it.
+    pub runtime: Option<String>,
     pub videos: Vec<MetaVideo>,
 }
 
@@ -362,6 +370,23 @@ fn parse_meta_object(value: &Value, default_type: &str) -> Option<Meta> {
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    // Ratings/genres/cast/runtime are only present on `meta` responses (not every
+    // catalog row), so all four degrade to `None`/empty without failing the parse.
+    let imdb_rating = value
+        .get("imdbRating")
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .or_else(|| v.as_f64())
+        })
+        .filter(|rating| *rating > 0.0);
+    let genres = string_array(value.get("genres"));
+    let cast = string_array(value.get("cast"));
+    let runtime = value
+        .get("runtime")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let videos = value
         .get("videos")
         .and_then(|v| v.as_array())
@@ -377,8 +402,28 @@ fn parse_meta_object(value: &Value, default_type: &str) -> Option<Meta> {
         release_info,
         description,
         year,
+        imdb_rating,
+        genres,
+        cast,
+        runtime,
         videos,
     })
+}
+
+/// Collect a JSON array of non-empty strings, tolerating a missing/wrong-typed
+/// field (returns an empty `Vec`).
+fn string_array(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Parse one entry of a meta object's `videos` array (a series episode).
@@ -583,16 +628,43 @@ mod tests {
     }
 
     #[test]
+    fn parses_rating_genres_cast_and_runtime() {
+        let detail = json!({
+            "meta": {
+                "id": "tt0137523", "type": "movie", "name": "Fight Club",
+                "imdbRating": "8.8", "genres": ["Drama", "Thriller"],
+                "cast": ["Edward Norton", "Brad Pitt"], "runtime": "139 min"
+            }
+        });
+        let meta = parse_meta_response(&detail, "movie").unwrap();
+        assert_eq!(meta.imdb_rating, Some(8.8));
+        assert_eq!(meta.genres, vec!["Drama", "Thriller"]);
+        assert_eq!(meta.cast, vec!["Edward Norton", "Brad Pitt"]);
+        assert_eq!(meta.runtime.as_deref(), Some("139 min"));
+
+        // Absent or wrong-typed fields degrade to empty/None rather than failing
+        // the whole parse (catalog rows omit most of these).
+        let bare = json!({
+            "meta": { "id": "x", "name": "X", "imdbRating": "n/a", "genres": "Drama" }
+        });
+        let meta = parse_meta_response(&bare, "movie").unwrap();
+        assert_eq!(meta.imdb_rating, None);
+        assert!(meta.genres.is_empty());
+        assert!(meta.cast.is_empty());
+        assert_eq!(meta.runtime, None);
+    }
+
+    #[test]
     fn best_match_prefers_exact_then_year() {
         let metas = vec![
-            Meta { id: "1".into(), meta_type: "movie".into(), name: "The Matrix Reloaded".into(), poster: None, background: None, release_info: Some("2003".into()), description: None, year: Some(2003), videos: vec![] },
-            Meta { id: "2".into(), meta_type: "movie".into(), name: "The Matrix".into(), poster: None, background: None, release_info: Some("1999".into()), description: None, year: Some(1999), videos: vec![] },
+            Meta { id: "1".into(), meta_type: "movie".into(), name: "The Matrix Reloaded".into(), poster: None, background: None, release_info: Some("2003".into()), description: None, year: Some(2003), imdb_rating: None, genres: vec![], cast: vec![], runtime: None, videos: vec![] },
+            Meta { id: "2".into(), meta_type: "movie".into(), name: "The Matrix".into(), poster: None, background: None, release_info: Some("1999".into()), description: None, year: Some(1999), imdb_rating: None, genres: vec![], cast: vec![], runtime: None, videos: vec![] },
         ];
         assert_eq!(best_match(&metas, "The Matrix", None).unwrap().id, "2");
         assert_eq!(best_match(&metas, "the  matrix", Some(1999)).unwrap().id, "2");
 
         let only = vec![
-            Meta { id: "a".into(), meta_type: "movie".into(), name: "Something Else".into(), poster: None, background: None, release_info: Some("2001".into()), description: None, year: Some(2001), videos: vec![] },
+            Meta { id: "a".into(), meta_type: "movie".into(), name: "Something Else".into(), poster: None, background: None, release_info: Some("2001".into()), description: None, year: Some(2001), imdb_rating: None, genres: vec![], cast: vec![], runtime: None, videos: vec![] },
         ];
         assert_eq!(best_match(&only, "Unmatched", None).unwrap().id, "a");
         assert!(best_match(&[], "Anything", None).is_none());

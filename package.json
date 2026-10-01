@@ -10,6 +10,8 @@
     "dev:client": "pnpm --filter sworm-client dev",
     "build:client": "pnpm --filter sworm-client build",
     "lint:client": "pnpm --filter sworm-client lint",
+    "test:client": "pnpm --filter sworm-client test",
+    "test:server": "cargo test --manifest-path backend/Cargo.toml",
     "dev:server": "cargo run --manifest-path backend/Cargo.toml",
     "build:server": "cargo build --release --manifest-path backend/Cargo.toml",
     "build:tizen": "pnpm --filter sworm-client build:tizen",

@@ -217,6 +217,10 @@ export interface CatalogItem {
   poster_url: string | null
   backdrop_url: string | null
   description: string | null
+  /** IMDb rating (e.g. 8.8) when the metadata addon reports one. */
+  rating?: number | null
+  /** Genre labels for the card / detail badges. */
+  genres?: string[]
 }
 
 /** A single episode in a series' meta. `id` is the stream target (`tt…:S:E`). */
@@ -231,6 +235,10 @@ export interface CatalogEpisode {
 
 export interface CatalogDetail extends CatalogItem {
   episodes: CatalogEpisode[]
+  /** Top-billed cast, used for the detail page's cast line. */
+  cast?: string[]
+  /** Human runtime label (e.g. `136 min`) when available. */
+  runtime?: string | null
 }
 
 /** A catalog item with in-progress playback, for the Continue Watching row. */
@@ -463,6 +471,82 @@ export async function fetchSimklWatchlist(limit = 50): Promise<SimklWatchlistIte
     return page.items
   } catch {
     return []
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Anime (Jikan)
+// ---------------------------------------------------------------------------
+
+/** One Jikan anime record. */
+export interface AnimeItem {
+  source: string
+  external_id: string
+  title: string
+  synopsis: string | null
+  poster_url: string | null
+  episodes: number | null
+  status: string | null
+  year: number | null
+}
+
+/** A named rail of anime for the Anime room. */
+export interface AnimeRail {
+  id: string
+  title: string
+  items: AnimeItem[]
+}
+
+/** Jikan-backed browse rails for the Anime room. */
+export async function fetchAnimeBrowse(): Promise<AnimeRail[]> {
+  const page = await requestWithRetry<{ rails: AnimeRail[] }>(`${BASE_URL}/api/v1/anime/browse`)
+  return page.rails
+}
+
+export function fetchAnimeDetails(malId: string): Promise<AnimeItem> {
+  return requestWithRetry<AnimeItem>(`${BASE_URL}/api/v1/anime/${malId}`)
+}
+
+/** Map a Jikan anime record onto the shared card model (`mal-<id>` identity). */
+export function animeToCatalogItem(item: AnimeItem): CatalogItem {
+  return {
+    imdb_id: `mal-${item.external_id}`,
+    media_type: "series",
+    name: item.title,
+    year: item.year,
+    poster_url: item.poster_url,
+    backdrop_url: item.poster_url,
+    description: item.synopsis,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Providers / sources + library maintenance (Settings room)
+// ---------------------------------------------------------------------------
+
+/** One configured Stremio addon base URL. */
+export interface ProviderSource {
+  url: string
+  host: string
+}
+
+/** Read-only summary of the configured stream sources (secrets omitted). */
+export interface ProvidersInfo {
+  addons: ProviderSource[]
+  torbox_configured: boolean
+}
+
+/** Configured stream sources, summarised for the Settings room. */
+export function fetchProviders(): Promise<ProvidersInfo> {
+  return requestWithRetry<ProvidersInfo>(`${BASE_URL}/api/v1/providers`)
+}
+
+/** Trigger a library rescan. Fire-and-forget: a failure must not break the UI. */
+export async function triggerScan(): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/scan`, {})
+  } catch {
+    // Offline / server down — the periodic watcher will pick it up.
   }
 }
 

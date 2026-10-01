@@ -17,6 +17,12 @@ export function heroGradient(title: string): string {
   return `linear-gradient(135deg, hsl(${h} 42% 24%), hsl(${(h + 40) % 360} 52% 12%) 55%, hsl(${(h + 80) % 360} 40% 5%))`
 }
 
+/** First alphanumeric glyph of a title, for gradient poster fallbacks. */
+export function titleInitial(title: string): string {
+  const match = title.trim().match(/[a-z0-9]/i)
+  return match ? match[0].toUpperCase() : "?"
+}
+
 export function formatDuration(ms: number | null | undefined): string {
   if (ms == null || ms <= 0) return ""
   const total = Math.floor(ms / 1000)

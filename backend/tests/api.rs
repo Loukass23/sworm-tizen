@@ -513,3 +513,32 @@ async fn simkl_unconfigured_is_inert() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["items"].as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn providers_summarises_configured_sources() {
+    let h = harness().await;
+
+    // Unconfigured: no addons and TorBox absent.
+    let (status, body) = get(&h.router, "/api/v1/providers").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["addons"].as_array().unwrap().len(), 0);
+    assert_eq!(v["torbox_configured"], false);
+
+    providers::set_setting(&h.db, "stremio_addons", "https://torrentio.strem.fun/manifest.json")
+        .await
+        .unwrap();
+    providers::set_setting(&h.db, "torbox_api_key", "super-secret")
+        .await
+        .unwrap();
+
+    let (status, body) = get(&h.router, "/api/v1/providers").await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let addons = v["addons"].as_array().unwrap();
+    assert_eq!(addons.len(), 1);
+    assert_eq!(addons[0]["host"], "torrentio.strem.fun");
+    assert_eq!(v["torbox_configured"], true);
+    // Secrets must never be echoed back to the client.
+    assert!(!String::from_utf8_lossy(&body).contains("super-secret"));
+}

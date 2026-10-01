@@ -3,10 +3,12 @@ import { setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/naviga
 import { fetchCatalogSearch, type CatalogItem } from "@/lib/api"
 import { catalogFocusKey } from "@/lib/keys"
 import { FocusableCard } from "./FocusableCard"
+import { RoomNav } from "./shell/RoomNav"
+import { ROOM_NAV_KEYS, type RoomId } from "@/lib/rooms"
 
 interface SearchViewProps {
   onOpen: (item: CatalogItem) => void
-  onBack: () => void
+  onNavigate: (room: RoomId) => void
 }
 
 type KeyKind = "char" | "space" | "delete" | "clear" | "submit"
@@ -42,7 +44,7 @@ const RESULT_COLS = 6
  * text input is used at runtime (an IME would be needed on-device); instead each
  * key appends to the query.
  */
-export function SearchView({ onOpen, onBack }: SearchViewProps) {
+export function SearchView({ onOpen, onNavigate }: SearchViewProps) {
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<CatalogItem[]>([])
   const [searching, setSearching] = useState(false)
@@ -95,6 +97,7 @@ export function SearchView({ onOpen, onBack }: SearchViewProps) {
   }
 
   const rows = [
+    ROOM_NAV_KEYS,
     ...KEY_ROWS.map((row) => row.map((key) => key.id)),
     ...resultRows.map((row) => row.map(catalogFocusKey)),
   ]
@@ -104,12 +107,13 @@ export function SearchView({ onOpen, onBack }: SearchViewProps) {
     void setFocus("key-A")
   }, [])
 
-  useBackKey(onBack)
+  useBackKey(() => onNavigate("home"))
 
   const empty = searched && !searching && results.length === 0
 
   return (
     <div className="search">
+      <RoomNav active="search" onNavigate={onNavigate} />
       <header className="search__header">
         <h1 className="search__heading">Search</h1>
         <div className="search__field" aria-label={`Query: ${query || "empty"}`}>

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { useFocusable } from "@/lib/navigation"
 import type { CatalogItem } from "@/lib/api"
 import { catalogFocusKey } from "@/lib/keys"
-import { heroGradient } from "@/lib/theme"
+import { Artwork } from "./Artwork"
 
 interface FocusableCardProps {
   item: CatalogItem
@@ -76,38 +76,18 @@ export const FocusableCard = memo(function FocusableCard({
       aria-label={item.name}
       aria-pressed={pressed}
     >
-      <div className="card__poster" style={{ background: heroGradient(item.name) }}>
-        {item.poster_url && (
-          <>
-            <div className="card__shimmer" />
-            <img
-              className="card__img"
-              src={item.poster_url}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              onLoad={(event) => {
-                event.currentTarget.dataset.loaded = "true"
-              }}
-              onError={(event) => {
-                const image = event.currentTarget
-                image.style.display = "none"
-                const shimmer = image.previousElementSibling as HTMLElement | null
-                if (shimmer?.classList.contains("card__shimmer")) {
-                  shimmer.style.display = "none"
-                }
-              }}
-            />
-          </>
-        )}
+      <Artwork className="card__poster" src={item.poster_url} title={item.name}>
         <svg className="card__play" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M8 5v14l11-7z" fill="currentColor" />
         </svg>
-      </div>
+      </Artwork>
       <div className="card__title">{item.name}</div>
       <div className="card__badges">
-        {item.media_type === "series" && <span className="badge">Series</span>}
+        {item.rating != null && (
+          <span className="badge badge--rating">★ {item.rating.toFixed(1)}</span>
+        )}
         {item.year != null && <span className="badge">{item.year}</span>}
+        {item.media_type === "series" && <span className="badge">Series</span>}
       </div>
     </div>
   )

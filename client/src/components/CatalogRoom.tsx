@@ -1,21 +1,33 @@
 import { useEffect, useState } from "react"
-import { getCurrentFocusKey, setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
+import {
+  getCurrentFocusKey,
+  setFocus,
+  useBackKey,
+  useScopeLayout,
+} from "@/lib/navigation"
 import { Hero } from "./Hero"
 import { Shelf } from "./Shelf"
-import { catalogFocusKey } from "@/lib/keys"
 import { SkeletonShelf } from "./SkeletonShelf"
 import { OfflineState } from "./OfflineState"
 import { ExitDialog } from "./ExitDialog"
-import type { CatalogEntry, CatalogItem } from "@/lib/api"
+import { RoomNav } from "./shell/RoomNav"
+import { catalogFocusKey } from "@/lib/keys"
+import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
+import type { CatalogItem } from "@/lib/api"
 
-interface HomeViewProps {
-  catalogs: CatalogEntry[]
-  /** Catalog items keyed by `${media_type}/${catalog_id}`. */
-  shelves: Record<string, CatalogItem[]>
-  /** In-progress items (already re-keyed on their target id). */
+/** One named row of cards within a room. */
+export interface RoomShelf {
+  key: string
+  title: string
+  items: CatalogItem[]
+}
+
+interface CatalogRoomProps {
+  room: RoomId
+  /** Heading shown above the rails for non-Home rooms (Home uses the hero). */
+  heading: string
+  shelves: RoomShelf[]
   continueWatching: CatalogItem[]
-  /** Simkl watchlist (empty unless connected). */
-  simklWatchlist: CatalogItem[]
   hero: CatalogItem | null
   loading: boolean
   loadError: boolean
@@ -23,20 +35,20 @@ interface HomeViewProps {
   onHeroChange: (item: CatalogItem) => void
   onSelect: (item: CatalogItem) => void
   onRetry: () => void
-  onOpenSearch: () => void
-  onOpenLibrary: () => void
-  onOpenSimkl: () => void
+  onNavigate: (room: RoomId) => void
 }
 
-const SEARCH_KEY = "nav-search"
-const LIBRARY_KEY = "nav-library"
-const SIMKL_KEY = "nav-simkl"
-
-export function HomeView({
-  catalogs,
+/**
+ * A Harbor-style browse room: cinematic hero backdrop, the shared top dock, and
+ * one or more transform-panned rails. Home, Movies and Shows are all this
+ * component with different shelf sets, so the focus contract (a pure index
+ * grid whose row 0 is the dock) is defined in exactly one place.
+ */
+export function CatalogRoom({
+  room,
+  heading,
   shelves,
   continueWatching,
-  simklWatchlist,
   hero,
   loading,
   loadError,
@@ -44,22 +56,17 @@ export function HomeView({
   onHeroChange,
   onSelect,
   onRetry,
-  onOpenSearch,
-  onOpenLibrary,
-  onOpenSimkl,
-}: HomeViewProps) {
+  onNavigate,
+}: CatalogRoomProps) {
   const [showExit, setShowExit] = useState(false)
 
-  const visibleShelves = catalogs
-    .map((entry) => ({ entry, items: shelves[`${entry.media_type}/${entry.id}`] ?? [] }))
-    .filter((shelf) => shelf.items.length > 0)
-
+  const visibleShelves = shelves.filter((shelf) => shelf.items.length > 0)
   const isEmpty = visibleShelves.length === 0 && continueWatching.length === 0
   const firstKey = continueWatching[0]
     ? catalogFocusKey(continueWatching[0])
     : visibleShelves[0]?.items[0]
       ? catalogFocusKey(visibleShelves[0].items[0])
-      : SEARCH_KEY
+      : roomNavKey(room)
   const restoreExists =
     restoreKey != null &&
     (continueWatching.some((item) => catalogFocusKey(item) === restoreKey) ||
@@ -73,13 +80,11 @@ export function HomeView({
     if (targetKey) void setFocus(targetKey)
   }, [targetKey])
 
-  // The home shelves are a pure index grid: Up/Down switch rows, Left/Right
-  // move within a row. The top row is the Search / Library / Simkl chips.
+  // Row 0 is the dock; then Continue Watching; then each rail.
   const rows = [
-    [SEARCH_KEY, LIBRARY_KEY, SIMKL_KEY],
+    ROOM_NAV_KEYS,
     ...(continueWatching.length > 0 ? [continueWatching.map(catalogFocusKey)] : []),
     ...visibleShelves.map((shelf) => shelf.items.map(catalogFocusKey)),
-    ...(simklWatchlist.length > 0 ? [simklWatchlist.map(catalogFocusKey)] : []),
   ]
   useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
@@ -105,7 +110,8 @@ export function HomeView({
     setShowExit(false)
   }
 
-  // Back key: close dialog → retry when offline → jump to top row → confirm exit.
+  // Back: close dialog → retry when offline → jump to the top of the room →
+  // confirm exit on Home, or return Home from another room.
   useBackKey(() => {
     if (showExit) {
       setShowExit(false)
@@ -119,32 +125,39 @@ export function HomeView({
     const current = getCurrentFocusKey()
     if (current !== firstKey) {
       void setFocus(firstKey)
-    } else {
-      setShowExit(true)
+      return
     }
+    if (room === "home") setShowExit(true)
+    else onNavigate("home")
   })
 
   return (
     <div className="home">
       <Hero item={hero} />
       <div className="home__scroll">
-        <Spotlight item={hero} />
+        <RoomNav active={room} onNavigate={onNavigate} />
+        {room === "home" ? (
+          <Spotlight item={hero} />
+        ) : (
+          <header className="room__header">
+            <h1 className="room__title">{heading}</h1>
+            <p className="room__subtitle">
+              {visibleShelves.length} rows ·{" "}
+              {visibleShelves.reduce((count, shelf) => count + shelf.items.length, 0)} titles
+            </p>
+          </header>
+        )}
         <div className="shelves">
           {loadError ? (
             <OfflineState onRetry={onRetry} />
           ) : loading && isEmpty ? (
             <>
               <SkeletonShelf title="Continue Watching" />
-              <SkeletonShelf title="Popular Movies" />
-              <SkeletonShelf title="New Movies" />
+              <SkeletonShelf title={heading} />
+              <SkeletonShelf title="Featured" />
             </>
           ) : (
             <>
-              <nav className="home__nav" aria-label="Navigation">
-                <SearchButton onSelect={onOpenSearch} />
-                <LibraryButton onSelect={onOpenLibrary} />
-                <SimklButton onSelect={onOpenSimkl} />
-              </nav>
               {continueWatching.length > 0 && (
                 <Shelf
                   title="Continue Watching"
@@ -156,21 +169,21 @@ export function HomeView({
               )}
               {visibleShelves.map((shelf) => (
                 <Shelf
-                  key={`${shelf.entry.media_type}/${shelf.entry.id}`}
-                  title={shelf.entry.name}
+                  key={shelf.key}
+                  title={shelf.title}
                   items={shelf.items}
                   initialFocusedKey={restoreKey}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}
                 />
               ))}
-              {simklWatchlist.length > 0 && (
-                <Shelf
-                  title="Simkl Watchlist"
-                  items={simklWatchlist}
-                  onFocusItem={onHeroChange}
-                  onSelect={onSelect}
-                />
+              {isEmpty && (
+                <div className="empty-state">
+                  <p className="empty-state__title">Nothing to show yet</p>
+                  <p className="empty-state__message">
+                    Your addons returned no catalog rows. Check your connection, then retry.
+                  </p>
+                </div>
               )}
             </>
           )}
@@ -181,75 +194,6 @@ export function HomeView({
   )
 }
 
-function SearchButton({ onSelect }: { onSelect: () => void }) {
-  const { ref, focused } = useFocusable({
-    focusKey: SEARCH_KEY,
-    onEnterPress: () => onSelect(),
-    accessibilityLabel: "Search",
-  })
-
-  return (
-    <button
-      ref={ref}
-      type="button"
-      data-focused={focused}
-      className="nav-chip tv-focusable"
-      aria-label="Search"
-      onClick={onSelect}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true" className="nav-chip__icon">
-        <path
-          d="M10 2a8 8 0 105.29 14l5.35 5.35 1.41-1.41L16.7 14.6A8 8 0 0010 2zm0 2a6 6 0 110 12 6 6 0 010-12z"
-          fill="currentColor"
-        />
-      </svg>
-      Search
-    </button>
-  )
-}
-
-function LibraryButton({ onSelect }: { onSelect: () => void }) {
-  const { ref, focused } = useFocusable({
-    focusKey: LIBRARY_KEY,
-    onEnterPress: () => onSelect(),
-    accessibilityLabel: "Library",
-  })
-
-  return (
-    <button
-      ref={ref}
-      type="button"
-      data-focused={focused}
-      className="nav-chip tv-focusable"
-      aria-label="Library"
-      onClick={onSelect}
-    >
-      Library
-    </button>
-  )
-}
-
-function SimklButton({ onSelect }: { onSelect: () => void }) {
-  const { ref, focused } = useFocusable({
-    focusKey: SIMKL_KEY,
-    onEnterPress: () => onSelect(),
-    accessibilityLabel: "Simkl",
-  })
-
-  return (
-    <button
-      ref={ref}
-      type="button"
-      data-focused={focused}
-      className="nav-chip tv-focusable"
-      aria-label="Simkl"
-      onClick={onSelect}
-    >
-      Simkl
-    </button>
-  )
-}
-
 function Spotlight({ item }: { item: CatalogItem | null }) {
   return (
     <div className="spotlight">
@@ -257,8 +201,16 @@ function Spotlight({ item }: { item: CatalogItem | null }) {
         <div key={item.imdb_id} className="spotlight__meta">
           <h1 className="spotlight__title">{item.name}</h1>
           <div className="spotlight__badges">
+            {item.rating != null && (
+              <span className="badge badge--rating">★ {item.rating.toFixed(1)}</span>
+            )}
             {item.year != null && <span className="badge">{item.year}</span>}
             <span className="badge">{item.media_type === "series" ? "Series" : "Movie"}</span>
+            {item.genres?.slice(0, 3).map((genre) => (
+              <span key={genre} className="badge badge--genre">
+                {genre}
+              </span>
+            ))}
           </div>
           {item.description && <p className="spotlight__subtitle">{item.description}</p>}
         </div>

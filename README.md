@@ -45,13 +45,19 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 - `GET /catalog/search?q=` — free-text title search across movies and series (exact-title ranked).
 - `POST /catalog/stream` — resolve a catalog item (by IMDb id) to a playable direct URL.
 - `POST /streams/candidates` — the ranked candidate list for a target (powers the player's stream picker).
+- `GET /providers` — configured stream sources (addon hosts + TorBox state) for the Settings room.
+- `GET /anime/browse`, `GET /anime/search?q=`, `GET /anime/{id}` — Jikan anime rails, search, and cached metadata.
 - `GET /clientlog` — client-side error beacon, surfaced in the backend log (on-device diagnostics).
 - `GET /media/*path` — hardened byte-range streaming (no buffering, CPU ≈ 0).
 
 **Big Picture UI**
 
-- Catalog-first dashboard: Popular / New / Featured rows for Movies and Series, sourced from Cinemeta and rendered as virtualized, transform-panned shelves.
-- Search screen with an on-screen keyboard (no IME needed) and a series detail view with a season/episode picker.
+- Harbor-style room shell: a shared top dock (Home / Movies / Shows / Anime / Library / Search / Settings) rendered as the first row of every room's navigation grid, so the D-pad moves from the dock straight into the content. Each browse room has a cinematic hero backdrop.
+- Catalog-first rooms: Popular / New / Featured rows for Movies and Series, sourced from Cinemeta and rendered as virtualized, transform-panned shelves.
+- Detail views for movies and series with rating / runtime / genre chips, cast, and a Play action (movies open their detail instead of auto-playing).
+- Anime room: Jikan-backed browse rails (top airing / most popular / most favourited / top movies) plus the local anime library. Jikan items open an anime detail and resolve their stream by title through the provider pipeline; local items play directly.
+- Settings room: read-only sources, Simkl tracking connection, and a library rescan.
+- Search screen with an on-screen keyboard (no IME needed); the Library room is scanner-backed.
 - Custom index-based spatial navigation (measurement-free, rAF-batched) with memoized shelves/cards so a hero change never reconciles the grid.
 
 **Decoupled player**
@@ -233,6 +239,7 @@ docker compose restart sworm
 cargo test                     # backend: routes, streaming, scanner, providers, Tizen preview + WASM ranker
 pnpm --filter sworm-client typecheck
 pnpm --filter sworm-client lint
+pnpm test:client               # client: Vitest + Testing Library (components + catalog routing)
 ```
 
-Backend integration tests cover every route (including the Cinemeta catalog/search/stream endpoints and the client-log beacon), byte-range streaming + path-traversal protection, the scan/reconcile watcher, the Stremio→TorBox pipeline (mocked), and the Smart Hub preview schema. The WASM ranker crate has its own unit tests.
+Backend integration tests cover every route (including the Cinemeta catalog/search/stream endpoints and the client-log beacon), byte-range streaming + path-traversal protection, the scan/reconcile watcher, the Stremio→TorBox pipeline (mocked), and the Smart Hub preview schema. The WASM ranker crate has its own unit tests. The client suite (`client/vitest.config.ts`, jsdom) covers the artwork fallback, card badges, the movie-detail play/error flow, and the catalog → detail routing.

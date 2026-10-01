@@ -143,6 +143,11 @@ pub async fn detail(
         .await
         .map_err(super::streams::map_provider_error)?;
 
+    Ok(Json(meta_detail(&meta)))
+}
+
+/// Shape a full [`providers::stremio::Meta`] into the client's detail payload.
+fn meta_detail(meta: &providers::stremio::Meta) -> Value {
     let episodes: Vec<Value> = meta
         .videos
         .iter()
@@ -158,7 +163,7 @@ pub async fn detail(
         })
         .collect();
 
-    Ok(Json(json!({
+    json!({
         "imdb_id": meta.id,
         "media_type": meta.meta_type,
         "name": meta.name,
@@ -166,8 +171,12 @@ pub async fn detail(
         "poster_url": meta.poster,
         "backdrop_url": meta.background,
         "description": meta.description,
+        "rating": meta.imdb_rating,
+        "genres": meta.genres,
+        "cast": meta.cast,
+        "runtime": meta.runtime,
         "episodes": episodes,
-    })))
+    })
 }
 
 #[derive(Deserialize)]
@@ -484,5 +493,61 @@ fn catalog_item(meta: &providers::stremio::Meta) -> Value {
         "poster_url": meta.poster,
         "backdrop_url": meta.background,
         "description": meta.description,
+        "rating": meta.imdb_rating,
+        "genres": meta.genres,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::stremio::{Meta, MetaVideo};
+
+    fn sample() -> Meta {
+        Meta {
+            id: "tt0137523".into(),
+            meta_type: "movie".into(),
+            name: "Fight Club".into(),
+            poster: Some("https://img/p.jpg".into()),
+            background: Some("https://img/b.jpg".into()),
+            release_info: Some("1999".into()),
+            description: Some("An insomniac office worker.".into()),
+            year: Some(1999),
+            imdb_rating: Some(8.8),
+            genres: vec!["Drama".into(), "Thriller".into()],
+            cast: vec!["Edward Norton".into(), "Brad Pitt".into()],
+            runtime: Some("139 min".into()),
+            videos: vec![MetaVideo {
+                id: "tt0137523:1:1".into(),
+                title: "Pilot".into(),
+                season: Some(1),
+                episode: Some(1),
+                thumbnail: Some("https://ep/1.jpg".into()),
+                overview: Some("Starts here.".into()),
+            }],
+        }
+    }
+
+    #[test]
+    fn catalog_item_exposes_rating_and_genres() {
+        let value = catalog_item(&sample());
+        assert_eq!(value["imdb_id"], "tt0137523");
+        assert_eq!(value["rating"], 8.8);
+        assert_eq!(value["genres"], json!(["Drama", "Thriller"]));
+        // Row items intentionally omit the heavier detail-only fields.
+        assert!(value.get("cast").is_none());
+        assert!(value.get("runtime").is_none());
+    }
+
+    #[test]
+    fn meta_detail_exposes_rating_genres_cast_runtime_and_episodes() {
+        let value = meta_detail(&sample());
+        assert_eq!(value["rating"], 8.8);
+        assert_eq!(value["genres"], json!(["Drama", "Thriller"]));
+        assert_eq!(value["cast"], json!(["Edward Norton", "Brad Pitt"]));
+        assert_eq!(value["runtime"], "139 min");
+        assert_eq!(value["episodes"][0]["id"], "tt0137523:1:1");
+        assert_eq!(value["episodes"][0]["season"], 1);
+        assert_eq!(value["episodes"][0]["title"], "Pilot");
+    }
 }

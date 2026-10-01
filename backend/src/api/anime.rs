@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
@@ -10,9 +11,44 @@ use crate::providers::anime::{AnimeResolver, MetadataCache};
 use crate::providers::ReqwestTransport;
 use crate::AppState;
 
+/// Jikan allows ~3 requests/second, so the browse rails are fetched with a
+/// small gap between them rather than in a burst.
+const RAIL_SPACING: Duration = Duration::from_millis(400);
+
 #[derive(Deserialize)]
 pub struct SearchQuery {
     q: String,
+}
+
+/// `GET /api/v1/anime/browse` — the Anime room's rails (top airing, most
+/// popular, most favourited, top movies).
+///
+/// Each rail is fetched independently: a rate limit or upstream hiccup drops
+/// only that rail rather than emptying the whole room.
+pub async fn browse(State(state): State<AppState>) -> AppResult<Json<Value>> {
+    const RAILS: &[(&str, &str)] = &[
+        ("filter=airing", "Top Airing"),
+        ("filter=bypopularity", "Most Popular"),
+        ("filter=favorite", "Most Favorited"),
+        ("type=movie", "Top Movies"),
+    ];
+
+    let transport = Arc::new(ReqwestTransport::new(state.http.clone()));
+    let resolver = AnimeResolver::new(transport);
+
+    let mut rails: Vec<Value> = Vec::new();
+    for (index, (query, title)) in RAILS.iter().enumerate() {
+        if index > 0 {
+            tokio::time::sleep(RAIL_SPACING).await;
+        }
+        if let Ok(items) = resolver.top(query, 20).await
+            && !items.is_empty()
+        {
+            rails.push(json!({ "id": query, "title": title, "items": items }));
+        }
+    }
+
+    Ok(Json(json!({ "rails": rails })))
 }
 
 /// Search upstream anime metadata (Jikan). Results are not cached here; use

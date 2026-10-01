@@ -6,6 +6,7 @@ mod media;
 mod playback;
 mod poster;
 mod scan;
+mod settings;
 mod simkl;
 mod stream;
 mod streams;
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/scan", post(scan::trigger))
         .route("/api/v1/streams/resolve", post(streams::resolve))
         .route("/api/v1/streams/candidates", post(streams::candidates))
+        .route("/api/v1/anime/browse", get(anime::browse))
         .route("/api/v1/anime/search", get(anime::search))
         .route("/api/v1/anime/{id}", get(anime::details))
         .route("/api/v1/simkl/status", get(simkl::status))
@@ -48,6 +50,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/simkl/disconnect", post(simkl::disconnect))
         .route("/api/v1/simkl/scrobble", post(simkl::scrobble))
         .route("/api/v1/simkl/watchlist", get(simkl::watchlist))
+        .route("/api/v1/providers", get(settings::sources))
         .route("/api/v1/tizen/preview.json", get(tizen::preview))
         .route("/api/v1/clientlog", get(clientlog))
         .route("/media/{*path}", get(stream::stream))

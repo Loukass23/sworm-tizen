@@ -1300,3 +1300,302 @@ body {
   display: flex;
   gap: 20px;
 }
+
+/* ------------------------------------------------------------------ *
+ * Artwork fallback, rating/genre badges, movie detail, empty state
+ * ------------------------------------------------------------------ */
+
+/*
+ * Gradient + initial stays behind the (absolutely positioned) image and play
+ * glyph, so a missing or broken poster never leaves an empty box. Absolutely
+ * positioned so it does not disturb the parent flex centering.
+ */
+.artwork__initial {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 64px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.28);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.badge--rating {
+  color: #f5c518;
+  border-color: rgba(245, 197, 24, 0.4);
+  background: rgba(245, 197, 24, 0.1);
+}
+
+.badge--genre {
+  color: #a5f3fc;
+  border-color: rgba(34, 211, 238, 0.35);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+/* Movie detail hero: poster beside the metadata column. */
+.detail__hero {
+  display: flex;
+  gap: 40px;
+  align-items: flex-start;
+}
+
+.detail__poster {
+  position: relative;
+  flex: 0 0 auto;
+  width: 300px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.detail__hero-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.detail__cast {
+  max-width: 62vw;
+  margin: 16px 0 0;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.detail__cast-label {
+  display: inline-block;
+  margin-right: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.detail__actions {
+  display: flex;
+  gap: 20px;
+  margin-top: 28px;
+}
+
+.detail__play {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 40px;
+  border: none;
+  border-radius: 8px;
+  background-color: var(--accent);
+  color: #04222a;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+/* Keep the solid accent fill (and a light ring) while focused. */
+.detail__play[data-focused="true"] {
+  background-color: var(--accent);
+  outline-color: #fafafa;
+}
+
+.detail__play-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 48px var(--shelf-pad) 0;
+}
+
+.empty-state__title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.empty-state__message {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------ *
+ * Room shell: top dock + room headers
+ * ------------------------------------------------------------------ */
+
+.roomnav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 16px var(--shelf-pad) 4px;
+}
+
+/* Search already pads its own container, so the dock does not double up. */
+.search > .roomnav {
+  padding: 0 0 8px;
+}
+
+.roomnav__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 10, 10, 0.55);
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.roomnav__chip[data-active="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.roomnav__icon {
+  width: 22px;
+  height: 22px;
+}
+
+.room__header {
+  padding: 28px var(--shelf-pad) 8px;
+}
+
+.room__title {
+  margin: 0;
+  font-size: 46px;
+  font-weight: 700;
+}
+
+.room__subtitle {
+  margin: 8px 0 0;
+  font-size: 18px;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------ *
+ * Settings room
+ * ------------------------------------------------------------------ */
+
+.settings {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #0a0a0a;
+}
+
+.settings__scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  padding-bottom: 64px;
+}
+
+.settings__header {
+  padding: 28px var(--shelf-pad) 8px;
+}
+
+.settings__title {
+  margin: 0;
+  font-size: 46px;
+  font-weight: 700;
+}
+
+.settings__subtitle {
+  margin: 8px 0 0;
+  font-size: 18px;
+  color: var(--text-muted);
+}
+
+.settings__section {
+  padding: 28px var(--shelf-pad) 0;
+}
+
+.settings__section-title {
+  margin: 0 0 14px;
+  font-size: 26px;
+  font-weight: 600;
+  color: #e5e5e5;
+}
+
+.settings__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 14px 20px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 19px;
+}
+
+.settings__row-label {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.settings__row-value {
+  font-weight: 600;
+}
+
+.settings__hint {
+  margin: 12px 0 0;
+  font-size: 17px;
+  color: var(--text-muted);
+}
+
+.settings__status {
+  margin: 0;
+  font-size: 20px;
+  color: #e5e5e5;
+}
+
+.settings__pin {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+  font-size: 18px;
+  color: #e5e5e5;
+}
+
+.settings__code {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+}
+
+.settings__error {
+  margin: 12px 0 0;
+  font-size: 17px;
+  color: #fca5a5;
+}
+
+.settings__actions {
+  display: flex;
+  gap: 20px;
+  margin-top: 20px;
+}

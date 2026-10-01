@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
+import { setFocus, useBackKey, useScopeLayout } from "@/lib/navigation"
 import { catalogFocusKey } from "@/lib/keys"
 import { Shelf } from "./Shelf"
 import { OfflineState } from "./OfflineState"
+import { RoomNav } from "./shell/RoomNav"
+import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 import {
   fetchLibrary,
   fetchMediaDetail,
@@ -13,11 +15,10 @@ import {
 } from "@/lib/api"
 
 interface LibraryViewProps {
+  room: RoomId
   onPlay: (playable: Playable) => void
-  onBack: () => void
+  onNavigate: (room: RoomId) => void
 }
-
-const BACK_KEY = "library-back"
 
 function toDisplay(item: MediaSummary): CatalogItem {
   return {
@@ -32,21 +33,23 @@ function toDisplay(item: MediaSummary): CatalogItem {
 }
 
 /**
- * Local (scanner-backed) library as a separate screen, reachable from the home
- * nav row. Reuses the same `Shelf`/`CatalogItem` cards as the catalog dashboard;
- * selection resolves the numeric `media_items` row and hands a `Playable` back up.
+ * Local (scanner-backed) library room. Reuses the shared `Shelf`/`CatalogItem`
+ * cards as the catalog rooms; selection resolves the numeric `media_items` row
+ * and hands a `Playable` back up.
  */
-export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
+export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
   const [shelves, setShelves] = useState<Array<{ title: string; items: CatalogItem[] }>>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [resolving, setResolving] = useState(false)
   const [resolveError, setResolveError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
   const byId = useRef<Map<string, MediaSummary>>(new Map())
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
+      setLoading(true)
       const results = await Promise.allSettled([
         fetchLibrary({ progress: "resume", sort: "progress", per_page: 20 }),
         fetchLibrary({ kind: "movie", sort: "added_at", per_page: 30 }),
@@ -55,9 +58,7 @@ export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
       ])
       if (cancelled) return
 
-      const [resume, movies, series, anime] = results.map((r) =>
-        r.status === "fulfilled" ? r.value.items : [],
-      )
+      const lists = results.map((r) => (r.status === "fulfilled" ? r.value.items : []))
       const next: Array<{ title: string; items: CatalogItem[] }> = []
       const push = (title: string, items: MediaSummary[]) => {
         if (items.length === 0) return
@@ -69,10 +70,10 @@ export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
           }),
         })
       }
-      push("Continue Watching", resume)
-      push("Movies", movies)
-      push("Series", series)
-      push("Anime", anime)
+      push("Continue Watching", lists[0] ?? [])
+      push("Movies", lists[1] ?? [])
+      push("Series", lists[2] ?? [])
+      push("Anime", lists[3] ?? [])
 
       setShelves(next)
       setLoadError(next.length === 0)
@@ -81,20 +82,19 @@ export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadToken])
 
-  const rows = [
-    [BACK_KEY],
-    ...shelves.map((shelf) => shelf.items.map(catalogFocusKey)),
-  ]
+  const rows = [ROOM_NAV_KEYS, ...shelves.map((shelf) => shelf.items.map(catalogFocusKey))]
   useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
-  const firstKey = shelves[0]?.items[0] ? catalogFocusKey(shelves[0].items[0]) : BACK_KEY
+  const firstKey = shelves[0]?.items[0] ? catalogFocusKey(shelves[0].items[0]) : roomNavKey(room)
   useEffect(() => {
     void setFocus(firstKey)
   }, [firstKey])
 
-  useBackKey(onBack)
+  useBackKey(() => onNavigate("home"))
+
+  const reload = useCallback(() => setReloadToken((token) => token + 1), [])
 
   const openItem = useCallback(
     async (item: CatalogItem) => {
@@ -121,14 +121,12 @@ export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
       </div>
       <div className="library__body">
         {loadError && !loading ? (
-          <OfflineState onRetry={onBack} />
+          <OfflineState onRetry={reload} />
         ) : loading && shelves.length === 0 ? (
           <p className="library__status">Loading library…</p>
         ) : (
           <>
-            <nav className="home__nav" aria-label="Library navigation">
-              <BackButton onSelect={onBack} />
-            </nav>
+            <RoomNav active={room} onNavigate={onNavigate} />
             {shelves.map((shelf) => (
               <Shelf
                 key={shelf.title}
@@ -139,7 +137,9 @@ export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
               />
             ))}
             {shelves.length === 0 && (
-              <p className="library__status">No media found. Add files to the media root and rescan.</p>
+              <p className="library__status">
+                No media found. Add files to the media root and rescan.
+              </p>
             )}
           </>
         )}
@@ -165,25 +165,5 @@ export function LibraryView({ onPlay, onBack }: LibraryViewProps) {
         </div>
       )}
     </div>
-  )
-}
-
-function BackButton({ onSelect }: { onSelect: () => void }) {
-  const { ref, focused } = useFocusable({
-    focusKey: BACK_KEY,
-    onEnterPress: onSelect,
-    accessibilityLabel: "Back",
-  })
-  return (
-    <button
-      ref={ref}
-      type="button"
-      data-focused={focused}
-      className="nav-chip tv-focusable"
-      aria-label="Back"
-      onClick={onSelect}
-    >
-      Back
-    </button>
   )
 }

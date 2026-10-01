@@ -47,6 +47,14 @@ impl AnimeResolver {
         parse_search_response(&json)
     }
 
+    /// Ranked anime rails from Jikan. `query` is a raw, trusted query fragment
+    /// (e.g. `filter=airing`, `filter=bypopularity`, `type=movie`).
+    pub async fn top(&self, query: &str, limit: u32) -> ProviderResult<Vec<AnimeMetadata>> {
+        let url = format!("{}/top/anime?{}&limit={}", self.base_url, query, limit);
+        let json = self.transport.get_json(&url, None).await?;
+        parse_search_response(&json)
+    }
+
     pub async fn details(&self, mal_id: &str) -> ProviderResult<AnimeMetadata> {
         let url = format!("{}/anime/{}", self.base_url, mal_id);
         let json = self.transport.get_json(&url, None).await?;
@@ -229,6 +237,31 @@ fn encode_query(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_top_anime_list() {
+        let json = serde_json::json!({
+            "data": [
+                {
+                    "mal_id": 5114,
+                    "title": "Fullmetal Alchemist: Brotherhood",
+                    "synopsis": "Two brothers search for the Philosopher's Stone.",
+                    "images": { "jpg": { "image_url": "https://cdn/p.jpg" } },
+                    "episodes": 64,
+                    "status": "Finished Airing",
+                    "year": 2009
+                }
+            ]
+        });
+
+        let items = parse_search_response(&json).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].external_id, "5114");
+        assert_eq!(items[0].title, "Fullmetal Alchemist: Brotherhood");
+        assert_eq!(items[0].poster_url.as_deref(), Some("https://cdn/p.jpg"));
+        assert_eq!(items[0].episodes, Some(64));
+        assert_eq!(items[0].year, Some(2009));
+    }
 
     #[test]
     fn absolute_to_season_episode_converts() {

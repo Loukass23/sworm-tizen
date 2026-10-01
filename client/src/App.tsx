@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from "react"
-import { HomeView } from "@/components/HomeView"
+import { CatalogRoom, type RoomShelf } from "@/components/CatalogRoom"
 import { SearchView } from "@/components/SearchView"
 import { SeriesDetailView } from "@/components/SeriesDetailView"
+import { MovieDetailView } from "@/components/MovieDetailView"
+import { AnimeView } from "@/components/AnimeView"
+import { AnimeDetailView } from "@/components/AnimeDetailView"
 import { LibraryView } from "@/components/LibraryView"
-import { SimklView } from "@/components/SimklView"
+import { SettingsView } from "@/components/SettingsView"
 import { PlayerScreen } from "@/components/player/PlayerScreen"
+import type { RoomId } from "@/lib/rooms"
 import {
   fetchCatalog,
   fetchCatalogContinue,
@@ -14,6 +18,7 @@ import {
   fetchSimklWatchlist,
   playableFromDetail,
   resolveCatalogStream,
+  type AnimeItem,
   type CatalogContinueItem,
   type CatalogEntry,
   type CatalogItem,
@@ -22,7 +27,8 @@ import {
 } from "@/lib/api"
 import { onDeepLink } from "@/services/tizenDeepLink"
 
-type View = "home" | "search" | "detail" | "library" | "simkl"
+/** A room, plus the full-screen per-title detail flows layered over it. */
+type View = RoomId | "detail" | "anime-detail"
 
 /** Stable focus key for a catalog card (must match `FocusableCard`). */
 function cardKey(item: CatalogItem): string {
@@ -68,7 +74,8 @@ export default function App() {
   const [hero, setHero] = useState<CatalogItem | null>(null)
   const [view, setView] = useState<View>("home")
   const [detailItem, setDetailItem] = useState<CatalogItem | null>(null)
-  const [detailBack, setDetailBack] = useState<View>("home")
+  const [detailBack, setDetailBack] = useState<RoomId>("home")
+  const [animeItem, setAnimeItem] = useState<AnimeItem | null>(null)
   const [playable, setPlayable] = useState<Playable | null>(null)
   const [restoreKey, setRestoreKey] = useState<string | null>(null)
 
@@ -152,6 +159,13 @@ export default function App() {
     setReloadToken((token) => token + 1)
   }, [])
 
+  const navigate = useCallback((room: RoomId) => setView(room), [])
+
+  const openAnime = useCallback((item: AnimeItem) => {
+    setAnimeItem(item)
+    setView("anime-detail")
+  }, [])
+
   const launch = useCallback(
     (target: CatalogProgressTarget, key: string, title: string) => {
       setResolvingTitle(title)
@@ -187,11 +201,6 @@ export default function App() {
     [],
   )
 
-  const playMovie = useCallback(
-    (item: CatalogItem) => launch(movieTarget(item), item.imdb_id, item.name),
-    [launch],
-  )
-
   const playContinue = useCallback(
     (item: CatalogContinueItem) => launch(continueTarget(item), item.key, item.name),
     [launch],
@@ -211,22 +220,21 @@ export default function App() {
   }))
 
   const openItem = useCallback(
-    (item: CatalogItem, from: View) => {
+    (item: CatalogItem, from: RoomId) => {
       setRestoreKey(cardKey(item))
       const continuing = continueWatching.find((entry) => entry.key === item.imdb_id)
       if (continuing) {
         playContinue(continuing)
         return
       }
-      if (item.media_type === "series") {
-        setDetailItem(item)
-        setDetailBack(from)
-        setView("detail")
-      } else {
-        playMovie(item)
-      }
+      // Both movies and series open a detail screen; the detail's Play action
+      // resolves the stream. Continue-watching entries above still resume
+      // straight into the player.
+      setDetailItem(item)
+      setDetailBack(from)
+      setView("detail")
     },
-    [continueWatching, playContinue, playMovie],
+    [continueWatching, playContinue],
   )
 
   // Deep links (Smart Hub preview tiles) mount playback directly. A `tt…` id
@@ -263,14 +271,43 @@ export default function App() {
     return <PlayerScreen key={playable.key} media={playable} onBack={() => setPlayable(null)} />
   }
 
+  // Catalog rows split by media type so Movies / Shows are the same rail
+  // component with a filtered shelf set.
+  const catalogShelves = catalogs
+    .map((entry) => ({
+      key: `${entry.media_type}/${entry.id}`,
+      title: entry.name,
+      mediaType: entry.media_type,
+      items: shelves[`${entry.media_type}/${entry.id}`] ?? [],
+    }))
+    .filter((shelf) => shelf.items.length > 0)
+
+  const roomShelf = (shelf: (typeof catalogShelves)[number]): RoomShelf => ({
+    key: shelf.key,
+    title: shelf.title,
+    items: shelf.items,
+  })
+
+  const homeShelves: RoomShelf[] = [
+    ...catalogShelves.map(roomShelf),
+    ...(simklWatchlist.length > 0
+      ? [{ key: "simkl", title: "Simkl Watchlist", items: simklWatchlist }]
+      : []),
+  ]
+  const movieShelves = catalogShelves.filter((s) => s.mediaType === "movie").map(roomShelf)
+  const seriesShelves = catalogShelves.filter((s) => s.mediaType === "series").map(roomShelf)
+
+  const continueMovies = continueDisplay.filter((item) => item.media_type === "movie")
+  const continueSeries = continueDisplay.filter((item) => item.media_type === "series")
+
   return (
     <>
       {view === "home" && (
-        <HomeView
-          catalogs={catalogs}
-          shelves={shelves}
+        <CatalogRoom
+          room="home"
+          heading="Home"
+          shelves={homeShelves}
           continueWatching={continueDisplay}
-          simklWatchlist={simklWatchlist}
           hero={hero}
           loading={loading}
           loadError={loadError}
@@ -278,29 +315,81 @@ export default function App() {
           onHeroChange={setHero}
           onSelect={(item) => openItem(item, "home")}
           onRetry={reload}
-          onOpenSearch={() => setView("search")}
-          onOpenLibrary={() => setView("library")}
-          onOpenSimkl={() => setView("simkl")}
+          onNavigate={navigate}
         />
       )}
 
-      {view === "search" && (
-        <SearchView onOpen={(item) => openItem(item, "search")} onBack={() => setView("home")} />
+      {view === "movies" && (
+        <CatalogRoom
+          room="movies"
+          heading="Movies"
+          shelves={movieShelves}
+          continueWatching={continueMovies}
+          hero={hero}
+          loading={loading}
+          loadError={loadError}
+          restoreKey={restoreKey}
+          onHeroChange={setHero}
+          onSelect={(item) => openItem(item, "movies")}
+          onRetry={reload}
+          onNavigate={navigate}
+        />
+      )}
+
+      {view === "shows" && (
+        <CatalogRoom
+          room="shows"
+          heading="Shows"
+          shelves={seriesShelves}
+          continueWatching={continueSeries}
+          hero={hero}
+          loading={loading}
+          loadError={loadError}
+          restoreKey={restoreKey}
+          onHeroChange={setHero}
+          onSelect={(item) => openItem(item, "shows")}
+          onRetry={reload}
+          onNavigate={navigate}
+        />
+      )}
+
+      {view === "anime" && (
+        <AnimeView onPlay={setPlayable} onOpenAnime={openAnime} onNavigate={navigate} />
       )}
 
       {view === "library" && (
-        <LibraryView onPlay={setPlayable} onBack={() => setView("home")} />
+        <LibraryView room="library" onPlay={setPlayable} onNavigate={navigate} />
       )}
 
-      {view === "simkl" && (
-        <SimklView onBack={() => setView("home")} onChanged={refreshSimkl} />
+      {view === "search" && (
+        <SearchView onOpen={(item) => openItem(item, "search")} onNavigate={navigate} />
       )}
 
-      {view === "detail" && detailItem && (
-        <SeriesDetailView
-          item={detailItem}
+      {view === "settings" && (
+        <SettingsView onNavigate={navigate} onSimklChanged={refreshSimkl} />
+      )}
+
+      {view === "detail" &&
+        detailItem &&
+        (detailItem.media_type === "movie" ? (
+          <MovieDetailView
+            item={detailItem}
+            onPlay={setPlayable}
+            onBack={() => setView(detailBack)}
+          />
+        ) : (
+          <SeriesDetailView
+            item={detailItem}
+            onPlay={setPlayable}
+            onBack={() => setView(detailBack)}
+          />
+        ))}
+
+      {view === "anime-detail" && animeItem && (
+        <AnimeDetailView
+          item={animeItem}
           onPlay={setPlayable}
-          onBack={() => setView(detailBack)}
+          onBack={() => setView("anime")}
         />
       )}
 

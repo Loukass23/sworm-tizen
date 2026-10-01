@@ -14,7 +14,9 @@
 
 use std::sync::Arc;
 
-use sworm_rank_wasm::types::{ScoreOptions, ScoredStream, Stream, TrustOptions};
+use sworm_rank_wasm::types::{
+    AudioCodec, ParsedStream, ScoreOptions, ScoredStream, Stream, TrustOptions,
+};
 use sworm_rank_wasm::{parser, scoring, trust};
 
 use super::stremio::{best_match, StremioAddon};
@@ -109,6 +111,50 @@ fn is_cached(stream: &ScoredStream, active_debrids: &[String]) -> bool {
         .any(|slug| stream.parsed.cached.get(slug).copied().unwrap_or(false))
 }
 
+// ---------------------------------------------------------------------------
+// Sworm TV-playability guard
+// ---------------------------------------------------------------------------
+
+/// Largest release we will hand to this panel. Remuxes routinely exceed 50–80 GB
+/// and stall AVPlay long before the buffer fills over residential Wi-Fi.
+const TV_MAX_STREAM_BYTES: u64 = 25 * (1 << 30);
+
+/// Audio tags the Samsung decoder cannot handle (it has no DTS/TrueHD support).
+const TV_REJECTED_TOKENS: &[&str] = &["dts", "truehd", "true-hd", "dts-hd", "dtsx"];
+
+/// Layered on top of Harbor's ranking: drop releases this TV cannot play.
+///
+/// Harbor's engine scores for a desktop, where a 4K REMUX with DTS-HD is ideal.
+/// This panel is different — no DTS/TrueHD decoder, and very large remuxes are
+/// impractical to stream — so they are removed *after* parsing and *before* the
+/// trust gate. Harbor still decides the order of whatever survives.
+fn tv_playable(parsed: &ParsedStream) -> bool {
+    if parsed.remux {
+        return false;
+    }
+    if matches!(
+        parsed.audio.codec,
+        AudioCodec::Dts | AudioCodec::DtsHdMa | AudioCodec::TrueHd
+    ) {
+        return false;
+    }
+    if parsed
+        .size
+        .is_some_and(|size| size > TV_MAX_STREAM_BYTES)
+    {
+        return false;
+    }
+    // The audio-codec enum can mask a secondary track (Atmos is matched first),
+    // so also scan the raw release text.
+    let text = format!(
+        "{} {}",
+        parsed.stream.name.as_deref().unwrap_or(""),
+        parsed.stream.description.as_deref().unwrap_or("")
+    )
+    .to_lowercase();
+    !TV_REJECTED_TOKENS.iter().any(|token| text.contains(token))
+}
+
 /// Parse + trust-filter + score + rank candidate entries with the shared
 /// harbor-core engine, returning the survivors in best-first order.
 ///
@@ -135,7 +181,11 @@ pub fn rank_entries(
         })
         .collect();
 
-    let parsed = raw.into_iter().map(parser::parse_stream).collect();
+    let parsed = raw
+        .into_iter()
+        .map(parser::parse_stream)
+        .filter(tv_playable)
+        .collect();
     let trust_result = trust::apply_trust(parsed, trust_opts);
     let corpus = scoring::compute_corpus_stats(&trust_result.keep, score_opts);
     let scored = trust_result
@@ -495,6 +545,41 @@ mod tests {
             ranked[0].description.as_deref().unwrap().contains("[TB+]"),
             "the cached release should rank first, got {:?}",
             ranked[0].description
+        );
+    }
+
+    #[test]
+    fn rank_entries_drops_releases_the_tv_cannot_play() {
+        let entries = vec![
+            // 4K REMUX + DTS-HD (74 GB): no DTS decoder and impractical to stream.
+            torrent_entry(
+                "Fight Club 1999 REPACK 2160p UHD Blu-ray Remux HDR HEVC DTS-HD MA 5.1-CiNEPHiLES.74.43 GB",
+                "aaaa",
+            ),
+            // A clean 4K HEVC + DD+ release the panel can hardware-decode.
+            torrent_entry("Fight.Club.1999.2160p.WEB-DL.HEVC.DDP5.1.12 GB", "bbbb"),
+        ];
+        let trust_opts = trust_options("movie", Some("Fight Club"), Some(1999), None, None);
+        let score_opts = score_options(vec!["tb".to_owned()]);
+
+        let ranked = rank_entries(entries, &trust_opts, &score_opts);
+
+        assert_eq!(ranked.len(), 1, "the remux/DTS release must be dropped");
+        assert!(
+            ranked[0].name.as_deref().unwrap().contains("WEB-DL"),
+            "the playable release should survive, got {:?}",
+            ranked[0].name
+        );
+    }
+
+    #[test]
+    fn rank_entries_drops_oversized_releases() {
+        let entry = torrent_entry("Movie.2020.2160p.WEB-DL.HEVC.AAC.30 GB", "cccc");
+        let trust_opts = trust_options("movie", Some("Movie"), Some(2020), None, None);
+        let score_opts = score_options(vec!["tb".to_owned()]);
+        assert!(
+            rank_entries(vec![entry], &trust_opts, &score_opts).is_empty(),
+            "a 30 GB release exceeds the TV's 25 GB ceiling"
         );
     }
 }

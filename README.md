@@ -64,6 +64,7 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 
 - `Provider` + `DebridProvider` traits, a Stremio addon-protocol consumer (AIOStreams-compatible), a TorBox debrid client, and a `Resolver` that fans out to addons concurrently and routes torrents → debrid → direct HTTPS URL.
 - Candidate streams are ranked by the shared `sworm-rank-wasm` engine (Harbor's parse → trust → score → rank), so the server and the TV score releases identically.
+- A **TV-playability guard** drops releases this panel can't decode or stream (DTS/TrueHD, remux, > 25 GB) before debrid routing; the shared engine still orders the survivors.
 - Cinemeta is the default metadata addon and drives dashboard catalogs and free-text search; addons' own declared catalogs are merged into the dashboard.
 - Anime metadata resolver (Jikan) with absolute↔season episode normalization and SQLite caching.
 

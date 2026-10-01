@@ -8,7 +8,6 @@
     "build": "tsc -b && vite build",
     "build:tizen": "tsc -b && vite build --mode tizen && node scripts/tizen-sync.mjs",
     "package:wgt": "node scripts/package-wgt.mjs",
-    "package:zip": "node scripts/package-wgt.mjs --zip",
     "deploy:tizen": "node scripts/deploy-tizen.mjs",
     "launch:tizen": "node scripts/deploy-tizen.mjs --launch-only",
     "reinstall:tizen": "node scripts/deploy-tizen.mjs --reinstall",

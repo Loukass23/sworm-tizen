@@ -1,5 +1,5 @@
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises"
-import { constants } from "node:fs"
+import { constants, readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -7,6 +7,25 @@ const here = dirname(fileURLToPath(import.meta.url))
 const clientRoot = resolve(here, "..")
 const tizenDir = resolve(clientRoot, "tizen")
 const distDir = resolve(clientRoot, "dist")
+
+/**
+ * The server IP baked into `config.xml`. Prefers the `SWORM_SERVER_IP` env var,
+ * then falls back to `client/.env`, so a plain `pnpm deploy:tizen` produces the
+ * right Smart Hub preview URL without extra flags.
+ */
+function resolveServerIp() {
+  if (process.env.SWORM_SERVER_IP) return process.env.SWORM_SERVER_IP
+  try {
+    const env = readFileSync(resolve(clientRoot, ".env"), "utf8")
+    const match = env.match(/^\s*SWORM_SERVER_IP\s*=\s*(.+?)\s*$/m)
+    if (match) return match[1].trim().replace(/^["']|["']$/g, "")
+  } catch {
+    // No .env — fall through to the placeholder default.
+  }
+  return "127.0.0.1"
+}
+
+const SERVER_IP = resolveServerIp()
 
 /** Static Tizen project files copied to the root of the Vite build output. */
 const TIZEN_FILES = ["config.xml", "tizen_web_project.yaml", ".tproject", "icon.png"]
@@ -21,9 +40,8 @@ async function copyTizenFile(source, destination) {
     await copyFile(source, destination)
     return
   }
-  const serverIp = process.env.SWORM_SERVER_IP || "127.0.0.1"
   const content = await readFile(source, "utf8")
-  await writeFile(destination, content.replace(/YOUR_SERVER_IP/g, serverIp), "utf8")
+  await writeFile(destination, content.replace(/YOUR_SERVER_IP/g, SERVER_IP), "utf8")
 }
 
 /**

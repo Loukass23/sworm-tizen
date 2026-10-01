@@ -147,16 +147,17 @@ SWORM_CLIENT_DIST=client/dist SWORM_MEDIA_ROOT=/path/to/media pnpm dev:server
 
 ### Packaging
 
-> Requires Tizen Studio and the `tizen` CLI on `PATH`, plus a signing profile.
+> Requires Tizen Studio and the `tizen` CLI on `PATH`, plus a **Samsung** signing
+> profile (see the note below). `SWORM_SERVER_IP` (or `client/.env`) sets the
+> Smart Hub preview URL baked into `config.xml`.
 
 ```bash
 pnpm build:tizen      # tsc + `vite build --mode tizen` (injects $WEBAPIS/webapis/webapis.js)
                       # then copies config.xml / project metadata into client/dist
 
-pnpm package:wgt      # build + sync + `tizen package -t wgt -s sworm -- ./dist`
+pnpm package:wgt      # build:tizen + sync + signed `tizen package -t wgt -s sworm -- ./dist`
                       # override profile:  TIZEN_PROFILE=MyProfile pnpm package:wgt
-
-pnpm package:zip      # unsigned .wgt archive (no Tizen CLI required)
+                      # skip rebuild:      pnpm package:wgt --skip-build
 ```
 
 `config.xml` already carries the deep-link privilege (`application.launch`), AVPlay privilege, and the Smart Hub `use.preview` metadata pointing at `http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json`.
@@ -192,7 +193,7 @@ pnpm deploy:tizen --logs
 
 ### Debug helper
 
-The `YOUR_SERVER_IP` placeholder in `config.xml` is replaced at build time from `SWORM_SERVER_IP`, so you can point a packaged app (and its Smart Hub preview) at your dev backend:
+The `YOUR_SERVER_IP` placeholder in `config.xml` is replaced at build time from `SWORM_SERVER_IP` (falling back to `client/.env`), so you can point a packaged app (and its Smart Hub preview) at your dev backend:
 
 ```bash
 SWORM_SERVER_IP=192.168.1.50 pnpm package:wgt

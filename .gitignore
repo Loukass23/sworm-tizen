@@ -50,3 +50,5 @@ client/tizen/Release/
 client/tizen/.tizen-rds/
 client/tizen/.buildResult/
 client/tizen/.sign/
+
+harbor-backup

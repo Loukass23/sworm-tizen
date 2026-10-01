@@ -26,6 +26,9 @@ type Sender = mpsc::UnboundedSender<String>;
 struct Room {
     host: Option<Sender>,
     clients: HashMap<u64, Sender>,
+    /// Last snapshot the host published, replayed to clients that join later so
+    /// a phone connecting after boot still sees the current now-playing state.
+    last_snapshot: Option<String>,
 }
 
 #[derive(Default)]
@@ -71,6 +74,11 @@ impl RemoteHub {
         let id = self.seq.fetch_add(1, Ordering::Relaxed);
         let mut inner = self.inner.lock().await;
         let room = inner.rooms.entry(code.to_owned()).or_default();
+        // Replay the most recent snapshot so a late-joining phone isn't left on
+        // the "nothing playing" screen until the host's next state change.
+        if let Some(snapshot) = &room.last_snapshot {
+            let _ = sender.send(snapshot.clone());
+        }
         room.clients.insert(id, sender);
         id
     }
@@ -91,14 +99,15 @@ impl RemoteHub {
         Self::reap(&mut inner, code);
     }
 
-    /// Route a message. From the host it fans out to clients; from a client it
-    /// is forwarded to the host.
+    /// Route a message. From the host it fans out to clients (and is cached for
+    /// late joiners); from a client it is forwarded to the host.
     pub async fn route(&self, code: &str, from_host: bool, text: &str) {
-        let inner = self.inner.lock().await;
-        let Some(room) = inner.rooms.get(code) else {
+        let mut inner = self.inner.lock().await;
+        let Some(room) = inner.rooms.get_mut(code) else {
             return;
         };
         if from_host {
+            room.last_snapshot = Some(text.to_owned());
             for sender in room.clients.values() {
                 let _ = sender.send(text.to_owned());
             }
@@ -169,5 +178,22 @@ mod tests {
         hub.unregister_client(&code, client_id).await;
         hub.unregister_host(&code).await;
         assert!(hub.inner.lock().await.rooms.is_empty());
+    }
+
+    #[tokio::test]
+    async fn late_client_receives_cached_snapshot() {
+        let hub = RemoteHub::new();
+        let code = hub.create_room().await;
+
+        let (host_tx, _host_rx) = mpsc::unbounded_channel();
+        hub.register_host(&code, host_tx).await;
+
+        // Host publishes a snapshot before any phone has joined.
+        hub.route(&code, true, "snap-1").await;
+
+        // A phone that joins afterwards still gets it immediately.
+        let (client_tx, mut client_rx) = mpsc::unbounded_channel();
+        hub.register_client(&code, client_tx).await;
+        assert_eq!(client_rx.recv().await.unwrap(), "snap-1");
     }
 }

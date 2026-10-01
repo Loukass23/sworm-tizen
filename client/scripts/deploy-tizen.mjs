@@ -9,8 +9,8 @@ const clientRoot = resolve(here, "..")
 // The Tizen web project root (config.xml + built assets + the signed .wgt).
 const wgtDir = resolve(clientRoot, "tizen")
 
-const APP_ID = "SwormHarborApp.SwormHarbor"
-const PKG_ID = "SwormHarborApp"
+const APP_ID = "SwormHarb1.SwormHarbor"
+const PKG_ID = "SwormHarb1"
 
 // Set once in main() from the shared resolver so every `tizen`/`sdb` invocation
 // (package, install, launch, uninstall, logs) uses one SDK.

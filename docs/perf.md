@@ -34,8 +34,8 @@ Reported fields: `fps`, `droppedFrames` (delta ≈ 2× the 16.67ms budget),
    ```
 2. Install and launch on the panel:
    ```bash
-   tizen install -n client/wgt/SwormHarbor.wgt -s <TV_IP>:26101
-   tizen run -p SwormHarborApp.SwormHarbor -s <TV_IP>:26101
+   tizen install -n client/tizen/SwormHarbor.wgt -s <TV_IP>:26101
+   tizen run -p SwormHarb1.SwormHarbor -s <TV_IP>:26101
    ```
 3. Drive a traversal with the remote: hold **Right** across the longest shelf
    (~100 cards), then **Up/Down** through every row, then open the player and

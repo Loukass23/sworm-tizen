@@ -3,7 +3,9 @@
     id="http://swormharbor.local/SwormHarbor" version="0.1.0" viewmodes="maximized">
     <access origin="*" subdomains="true" />
 
-    <tizen:application id="SwormHarborApp.SwormHarbor" package="SwormHarborApp" required_version="8.0" />
+    <!-- Package ID MUST be exactly 10 chars (0-9a-zA-Z) — Samsung rejects the
+         package otherwise ("Load archive info fail"). App id = <package>.<app>. -->
+    <tizen:application id="SwormHarb1.SwormHarbor" package="SwormHarb1" required_version="8.0" />
 
     <name>SwormHarbor</name>
     <description>SwormHarbor thin client for Samsung Smart TV.</description>

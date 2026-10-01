@@ -162,8 +162,9 @@ SWORMHARBOR_CLIENT_DIST=client/dist SWORMHARBOR_MEDIA_ROOT=/path/to/media pnpm d
 `client/tizen/` **is** the Tizen web project — it holds `config.xml`, `icon.png`,
 `.tproject`, `tizen_web_project.yaml` **and** the built app (`index.html`,
 `assets/`), so Tizen Studio / the VS Code extension see one complete project.
-`config.xml` is generated from `config.template.xml` at build time, and the
-signed `.wgt` lands back in `client/tizen/`.
+`config.xml` is generated from `client/tizen.config.template.xml` at build time
+(it lives outside `client/tizen` so it is never packaged), and the signed `.wgt`
+lands back in `client/tizen/`.
 
 ### Packaging
 

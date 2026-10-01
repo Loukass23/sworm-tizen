@@ -34,6 +34,13 @@ files: []
 # Files excluded from the package.
 excludes:
   - .buildResult/*
+  - .tizen-rds/*
+  - Release/*
+  - config.template.xml
+  - .manifest.tmp
+  - author-signature.xml
+  - signature1.xml
+  - "*.wgt"
   - .project
   - .tproject
   - tizen_web_project.yaml

@@ -20,6 +20,9 @@ import { fileURLToPath } from "node:url"
 const here = dirname(fileURLToPath(import.meta.url))
 const clientRoot = resolve(here, "..")
 const tizenDir = resolve(clientRoot, "tizen")
+// The config template lives *outside* `client/tizen` so it is never swept into
+// the packaged WGT (the `tizen` CLI ignores tizen_web_project.yaml excludes).
+const configTemplate = resolve(clientRoot, "tizen.config.template.xml")
 
 /** The server IP baked into config.xml. Prefers env, then `client/.env`. */
 function resolveServerIp() {
@@ -37,14 +40,29 @@ function resolveServerIp() {
 const mode = process.argv[2]
 
 if (mode === "clean") {
-  rmSync(join(tizenDir, "index.html"), { force: true })
-  rmSync(join(tizenDir, "assets"), { recursive: true, force: true })
+  // Everything the build/packaging produces — but never the tracked project
+  // metadata (config.template.xml, icon.png, .tproject, tizen_web_project.yaml).
+  const generated = [
+    "index.html",
+    "assets",
+    "config.xml",
+    "author-signature.xml",
+    "signature1.xml",
+    ".manifest.tmp",
+    "Release",
+    ".tizen-rds",
+    ".buildResult",
+    ".sign",
+  ]
+  for (const entry of generated) {
+    rmSync(join(tizenDir, entry), { recursive: true, force: true })
+  }
   for (const entry of readdirSync(tizenDir)) {
     if (entry.endsWith(".wgt")) rmSync(join(tizenDir, entry), { force: true })
   }
-  console.log("[tizen] cleaned previous web output")
+  console.log("[tizen] cleaned previous build output")
 } else if (mode === "config") {
-  const template = readFileSync(join(tizenDir, "config.template.xml"), "utf8")
+  const template = readFileSync(configTemplate, "utf8")
   const ip = resolveServerIp()
   writeFileSync(join(tizenDir, "config.xml"), template.replace(/YOUR_SERVER_IP/g, ip), "utf8")
   console.log(`[tizen] config.xml written (server IP: ${ip})`)

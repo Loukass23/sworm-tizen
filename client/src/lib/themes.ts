@@ -101,18 +101,20 @@ export const THEME_PRESETS: ThemePreset[] = [
     blurb: "What ships out of the box. Cool grey, warm amber accent.",
     swatch: ["#2c2e36", "#3a3d47", "#dcdde4"],
     tokens: {
-      "--color-canvas": "oklch(0.18 0.004 260)",
-      "--color-surface": "oklch(0.22 0.004 260)",
-      "--color-elevated": "oklch(0.27 0.004 260)",
-      "--color-raised": "oklch(0.32 0.004 260)",
-      "--color-ink": "oklch(0.97 0.003 260)",
-      "--color-ink-muted": "oklch(0.72 0.003 260)",
-      "--color-ink-subtle": "oklch(0.50 0.003 260)",
-      "--color-edge": "oklch(0.36 0.004 260 / 0.55)",
-      "--color-edge-soft": "oklch(0.36 0.004 260 / 0.25)",
-      "--color-accent": "oklch(0.78 0.13 60)",
-      "--color-accent-soft": "oklch(0.78 0.13 60 / 0.18)",
-      "--color-danger": "oklch(0.55 0.18 25)",
+      // sRGB equivalents of Harbor's oklch() tokens, so the default theme
+      // renders on Tizen ≤ 8.0 (Chromium M108), which predates oklch().
+      "--color-canvas": "#111213",
+      "--color-surface": "#191b1c",
+      "--color-elevated": "#252628",
+      "--color-raised": "#323335",
+      "--color-ink": "#f4f5f7",
+      "--color-ink-muted": "#a3a5a6",
+      "--color-ink-subtle": "#626365",
+      "--color-edge": "rgba(60, 61, 63, 0.55)",
+      "--color-edge-soft": "rgba(60, 61, 63, 0.25)",
+      "--color-accent": "#f4a25c",
+      "--color-accent-soft": "rgba(244, 162, 92, 0.18)",
+      "--color-danger": "#c53637",
     },
   },
   {
@@ -233,18 +235,19 @@ export const THEME_PRESETS: ThemePreset[] = [
     blurb: "Greens, low saturation.",
     swatch: ["#1a221d", "#26312a", "#dde7df"],
     tokens: {
-      "--color-canvas": "oklch(0.18 0.018 145)",
-      "--color-surface": "oklch(0.22 0.020 145)",
-      "--color-elevated": "oklch(0.26 0.024 145)",
-      "--color-raised": "oklch(0.31 0.026 145)",
-      "--color-ink": "oklch(0.97 0.012 140)",
-      "--color-ink-muted": "oklch(0.74 0.020 140)",
-      "--color-ink-subtle": "oklch(0.52 0.022 140)",
-      "--color-edge": "oklch(0.38 0.028 145 / 0.55)",
-      "--color-edge-soft": "oklch(0.38 0.028 145 / 0.25)",
-      "--color-accent": "oklch(0.80 0.15 145)",
-      "--color-accent-soft": "oklch(0.80 0.15 145 / 0.18)",
-      "--color-danger": "oklch(0.58 0.20 25)",
+      // sRGB equivalents of Harbor's oklch() tokens (Tizen ≤ 8.0 / Chromium M108).
+      "--color-canvas": "#0d140d",
+      "--color-surface": "#151d15",
+      "--color-elevated": "#1d271d",
+      "--color-raised": "#283428",
+      "--color-ink": "#f1f7f0",
+      "--color-ink-muted": "#a4aea2",
+      "--color-ink-subtle": "#626c60",
+      "--color-edge": "rgba(57, 71, 57, 0.55)",
+      "--color-edge-soft": "rgba(57, 71, 57, 0.25)",
+      "--color-accent": "#7bd77f",
+      "--color-accent-soft": "rgba(123, 215, 127, 0.18)",
+      "--color-danger": "#d73337",
     },
     layout: "forest",
   },
@@ -419,6 +422,18 @@ export function getTheme(id: string): ThemePreset {
   return THEME_PRESETS.find((t) => t.id === id) ?? THEME_PRESETS[0]
 }
 
+/** `#rrggbb` / `rgb()` / `rgba()` → "r, g, b", so CSS can build rgba() tints. */
+function toRgbTriple(value: string): string {
+  const hex = value.trim().match(/^#([0-9a-f]{6})$/i)
+  if (hex) {
+    const n = Number.parseInt(hex[1], 16)
+    return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+  }
+  const rgba = value.trim().match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i)
+  if (rgba) return `${Math.round(+rgba[1])}, ${Math.round(+rgba[2])}, ${Math.round(+rgba[3])}`
+  return "244, 162, 92"
+}
+
 /**
  * Apply a preset to the document root: the twelve color tokens, the font pair,
  * the app background layers, and the Harbor `data-theme-*` attributes.
@@ -431,6 +446,11 @@ export function applyTheme(id: string): void {
   for (const [key, value] of Object.entries(theme.tokens)) {
     root.style.setProperty(key, value)
   }
+
+  // Channel triples so CSS can tint with rgba() instead of color-mix(), which
+  // is unsupported before Chromium M111 (Tizen ≤ 8.0).
+  root.style.setProperty("--color-accent-rgb", toRgbTriple(theme.tokens["--color-accent"]))
+  root.style.setProperty("--color-danger-rgb", toRgbTriple(theme.tokens["--color-danger"]))
 
   const pair = FONT_PAIRS[theme.fontPair ?? "sentient-switzer"] ?? FONT_PAIRS["sentient-switzer"]
   root.style.setProperty("--font-display", pair.display)

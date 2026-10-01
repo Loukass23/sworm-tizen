@@ -3,7 +3,7 @@
     id="http://swormharbor.local/SwormHarbor" version="0.1.0" viewmodes="maximized">
     <access origin="*" subdomains="true" />
 
-    <tizen:application id="SwormHarborApp.SwormHarbor" package="SwormHarborApp" required_version="9.0" />
+    <tizen:application id="SwormHarborApp.SwormHarbor" package="SwormHarborApp" required_version="8.0" />
 
     <name>SwormHarbor</name>
     <description>SwormHarbor thin client for Samsung Smart TV.</description>
@@ -23,15 +23,17 @@
     <tizen:metadata key="http://samsung.com/tv/metadata/use.preview"
         value="http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json" />
 
+    <!-- Public-level privileges only. Partner-level (or non-TV) privileges make
+         the TV refuse the install with "[118,-4] operation not allowed".
+         Notably we do NOT declare volume.set/display (the TV public equivalents
+         are tv.audio/tv.display, unused here) or the `avplay` privilege, which
+         Samsung states is not used in TV web apps since 2015. -->
     <tizen:privilege name="http://tizen.org/privilege/internet" />
     <tizen:privilege name="http://tizen.org/privilege/application.launch" />
     <tizen:privilege name="http://tizen.org/privilege/fullscreen" />
-    <tizen:privilege name="http://tizen.org/privilege/volume.set" />
-    <tizen:privilege name="http://tizen.org/privilege/display" />
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice" />
     <tizen:privilege name="http://developer.samsung.com/privilege/productinfo" />
     <tizen:privilege name="http://developer.samsung.com/privilege/network.public" />
-    <tizen:privilege name="http://developer.samsung.com/privilege/avplay" />
 
     <tizen:content-security-policy>default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob:;
         media-src * data: blob:; connect-src *; img-src * data: blob:;</tizen:content-security-policy>

@@ -55,6 +55,9 @@ let code: string | null = null
 let status: RemoteStatus = "idle"
 let started = false
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+// Latest snapshot pushed by the app; re-sent on (re)connect so the server cache
+// and any joining phone always see current state.
+let lastSnapshot: RemoteSnapshot | null = null
 
 const statusListeners = new Set<() => void>()
 const commandHandlers = new Set<RemoteCommandHandler>()
@@ -122,6 +125,7 @@ export function handleRemoteMessage(raw: string): void {
 
 /** Push the current playback state to every connected phone. */
 export function publishSnapshot(snapshot: RemoteSnapshot): void {
+  lastSnapshot = snapshot
   if (typeof WebSocket === "undefined" || socket?.readyState !== WebSocket.OPEN) return
   socket.send(JSON.stringify({ t: "snapshot", snapshot }))
 }
@@ -151,7 +155,12 @@ function connect(): void {
   setStatus("connecting")
   const url = apiWebSocketUrl(`/api/remote?role=host&code=${encodeURIComponent(code)}`)
   socket = new WebSocket(url)
-  socket.onopen = () => setStatus("connected")
+  socket.onopen = () => {
+    setStatus("connected")
+    // Re-publish current state so the server caches it for phones that join
+    // later (and so it survives host reconnects / backend restarts).
+    if (lastSnapshot) socket?.send(JSON.stringify({ t: "snapshot", snapshot: lastSnapshot }))
+  }
   socket.onmessage = (event) => handleRemoteMessage(String(event.data))
   socket.onclose = () => {
     setStatus("error")

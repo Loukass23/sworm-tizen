@@ -99,7 +99,7 @@ export function SearchView({ onOpen, onNavigate }: SearchViewProps) {
   const rows = [
     ROOM_NAV_KEYS,
     ...KEY_ROWS.map((row) => row.map((key) => key.id)),
-    ...resultRows.map((row) => row.map(catalogFocusKey)),
+    ...resultRows.map((row) => row.map((item) => catalogFocusKey(item))),
   ]
   useScopeLayout("root", { mode: "grid", rows })
 
@@ -122,7 +122,7 @@ export function SearchView({ onOpen, onNavigate }: SearchViewProps) {
         </div>
       </header>
 
-      <div className="search__body">
+      <div className="search__body" data-room-scroll>
         <div className="keyboard" aria-label="On-screen keyboard">
           {KEY_ROWS.map((row, rowIndex) => (
             <div className="keyboard__row" key={rowIndex}>

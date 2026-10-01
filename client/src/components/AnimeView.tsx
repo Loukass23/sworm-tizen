@@ -104,15 +104,19 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
 
   const rows = [
     ROOM_NAV_KEYS,
-    ...jikanShelves.map((shelf) => shelf.items.map(catalogFocusKey)),
-    ...(localItems.length > 0 ? [localItems.map(catalogFocusKey)] : []),
+    ...jikanShelves.map((shelf) =>
+      shelf.items.map((item) => catalogFocusKey(item, shelf.id)),
+    ),
+    ...(localItems.length > 0
+      ? [localItems.map((item) => catalogFocusKey(item, "local"))]
+      : []),
   ]
   useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
   const firstKey = jikanShelves[0]?.items[0]
-    ? catalogFocusKey(jikanShelves[0].items[0])
+    ? catalogFocusKey(jikanShelves[0].items[0], jikanShelves[0].id)
     : localItems[0]
-      ? catalogFocusKey(localItems[0])
+      ? catalogFocusKey(localItems[0], "local")
       : roomNavKey("anime")
   useEffect(() => {
     void setFocus(firstKey)
@@ -152,7 +156,7 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
   return (
     <div className="home">
       <Hero item={hero} />
-      <div className="home__scroll">
+      <div className="home__scroll" data-room-scroll>
         <RoomNav active="anime" onNavigate={onNavigate} />
         <header className="room__header">
           <h1 className="room__title">Anime</h1>
@@ -173,6 +177,7 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
                   key={shelf.id}
                   title={shelf.title}
                   items={shelf.items}
+                  rowId={shelf.id}
                   onFocusItem={setHero}
                   onSelect={openAnime}
                 />
@@ -181,6 +186,7 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
                 <Shelf
                   title="In Your Library"
                   items={localItems}
+                  rowId="local"
                   onFocusItem={setHero}
                   onSelect={(item) => void playLocal(item)}
                 />

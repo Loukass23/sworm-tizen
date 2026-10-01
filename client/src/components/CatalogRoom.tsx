@@ -65,26 +65,43 @@ export function CatalogRoom({
   const firstKey = continueWatching[0]
     ? catalogFocusKey(continueWatching[0])
     : visibleShelves[0]?.items[0]
-      ? catalogFocusKey(visibleShelves[0].items[0])
+      ? catalogFocusKey(visibleShelves[0].items[0], visibleShelves[0].key)
       : roomNavKey(room)
-  const restoreExists =
-    restoreKey != null &&
-    (continueWatching.some((item) => catalogFocusKey(item) === restoreKey) ||
-      visibleShelves.some((shelf) =>
-        shelf.items.some((item) => catalogFocusKey(item) === restoreKey),
-      ))
-  const targetKey = restoreExists ? restoreKey : firstKey
+
+  // App stores the restore key as the bare `card-<id>`; translate it to the
+  // row-scoped key of the actual card so a title that lives in several rails
+  // restores to a real, unique node.
+  const restoreScoped = (() => {
+    if (!restoreKey?.startsWith("card-")) return null
+    if (restoreKey.startsWith("card-cw:")) {
+      return continueWatching.some((item) => `card-${item.imdb_id}` === restoreKey)
+        ? restoreKey
+        : null
+    }
+    const imdb = restoreKey.slice("card-".length)
+    for (const shelf of visibleShelves) {
+      const match = shelf.items.find((item) => item.imdb_id === imdb)
+      if (match) return catalogFocusKey(match, shelf.key)
+    }
+    return null
+  })()
+  const targetKey = restoreScoped ?? firstKey
 
   // Restore focus to the card that launched playback, else the first card.
   useEffect(() => {
     if (targetKey) void setFocus(targetKey)
   }, [targetKey])
 
-  // Row 0 is the dock; then Continue Watching; then each rail.
+  // Row 0 is the dock; then Continue Watching; then each rail. Each rail scopes
+  // its focus keys by `shelf.key` so a duplicate title across rows stays unique.
   const rows = [
     ROOM_NAV_KEYS,
-    ...(continueWatching.length > 0 ? [continueWatching.map(catalogFocusKey)] : []),
-    ...visibleShelves.map((shelf) => shelf.items.map(catalogFocusKey)),
+    ...(continueWatching.length > 0
+      ? [continueWatching.map((item) => catalogFocusKey(item))]
+      : []),
+    ...visibleShelves.map((shelf) =>
+      shelf.items.map((item) => catalogFocusKey(item, shelf.key)),
+    ),
   ]
   useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
@@ -134,7 +151,7 @@ export function CatalogRoom({
   return (
     <div className="home">
       <Hero item={hero} />
-      <div className="home__scroll">
+      <div className="home__scroll" data-room-scroll>
         <RoomNav active={room} onNavigate={onNavigate} />
         {room === "home" ? (
           <Spotlight item={hero} />
@@ -163,7 +180,7 @@ export function CatalogRoom({
                   title="Continue Watching"
                   items={continueWatching}
                   variant="wide"
-                  initialFocusedKey={restoreKey}
+                  initialFocusedKey={restoreScoped}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}
                 />
@@ -173,7 +190,8 @@ export function CatalogRoom({
                   key={shelf.key}
                   title={shelf.title}
                   items={shelf.items}
-                  initialFocusedKey={restoreKey}
+                  rowId={shelf.key}
+                  initialFocusedKey={restoreScoped}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}
                 />

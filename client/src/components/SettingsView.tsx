@@ -155,7 +155,7 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
 
   return (
     <div className="settings">
-      <div className="settings__scroll">
+      <div className="settings__scroll" data-room-scroll>
         <RoomNav active="settings" onNavigate={onNavigate} />
 
         <header className="settings__header">

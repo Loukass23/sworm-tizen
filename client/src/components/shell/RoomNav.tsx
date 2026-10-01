@@ -7,6 +7,21 @@ interface RoomNavProps {
 }
 
 /**
+ * Bring the active room's content back to the top when the dock takes focus, so
+ * pressing Up from a deep rail reveals the menu/hero instead of leaving the room
+ * scrolled mid-page.
+ */
+function scrollRoomToTop(): void {
+  const scroller = document.querySelector<HTMLElement>("[data-room-scroll]")
+  if (!scroller) return
+  try {
+    scroller.scrollTo({ top: 0, behavior: "smooth" })
+  } catch {
+    scroller.scrollTop = 0
+  }
+}
+
+/**
  * Harbor-style top dock: the room switcher rendered as the first row of every
  * room. Each chip is a D-pad focusable key (`room-<id>`), so the screen that
  * owns the grid can move focus between the dock and its content.
@@ -44,6 +59,7 @@ function RoomChip({
   const { ref, focused } = useFocusable({
     focusKey: roomNavKey(id),
     onEnterPress: onSelect,
+    onFocus: scrollRoomToTop,
     accessibilityLabel: label,
   })
 

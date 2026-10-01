@@ -70,7 +70,7 @@ describe("App catalog routing", () => {
     // Wait for the catalog to render, then select the movie card via the D-pad.
     await screen.findAllByText("The Matrix")
     act(() => {
-      setFocus("card-tt0133093")
+      setFocus("card-movie/top:tt0133093")
     })
     fireEvent.keyDown(window, { key: "Enter" })
 

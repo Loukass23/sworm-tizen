@@ -9,6 +9,8 @@ interface FocusableCardProps {
   index: number
   isFirst: boolean
   isLast: boolean
+  /** Rail scope so the same title in two rows gets two distinct focus keys. */
+  rowId?: string
   onFocusItem: (item: CatalogItem, index: number) => void
   onSelect: (item: CatalogItem) => void
 }
@@ -30,6 +32,7 @@ export const FocusableCard = memo(function FocusableCard({
   index,
   isFirst,
   isLast,
+  rowId = "",
   onFocusItem,
   onSelect,
 }: FocusableCardProps) {
@@ -53,7 +56,7 @@ export const FocusableCard = memo(function FocusableCard({
   )
 
   const { ref, focused } = useFocusable<CatalogItem, HTMLDivElement>({
-    focusKey: catalogFocusKey(item),
+    focusKey: catalogFocusKey(item, rowId),
     extraProps: item,
     onFocus: (_layout, value) => onFocusItem(value, index),
     onEnterPress: (value) => handleSelect(value),

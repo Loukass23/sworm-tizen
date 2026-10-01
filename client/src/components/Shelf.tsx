@@ -27,6 +27,8 @@ interface ShelfProps {
    * 16:9 Continue Watching card.
    */
   variant?: "poster" | "wide"
+  /** Rail scope for focus keys, so duplicate titles across rows stay distinct. */
+  rowId?: string
   /** Focus key to restore focus to on mount (e.g. the card that launched playback). */
   initialFocusedKey?: string | null
   onFocusItem: (item: CatalogItem) => void
@@ -53,6 +55,7 @@ export const Shelf = memo(function Shelf({
   title,
   items,
   variant = "poster",
+  rowId = "",
   initialFocusedKey,
   onFocusItem,
   onSelect,
@@ -64,7 +67,7 @@ export const Shelf = memo(function Shelf({
 
   const [focusedIndex, setFocusedIndex] = useState(() => {
     if (!initialFocusedKey) return 0
-    const index = items.findIndex((item) => catalogFocusKey(item) === initialFocusedKey)
+    const index = items.findIndex((item) => catalogFocusKey(item, rowId) === initialFocusedKey)
     return index >= 0 ? index : 0
   })
   const [viewportWidth, setViewportWidth] = useState(0)
@@ -143,6 +146,7 @@ export const Shelf = memo(function Shelf({
               index={start + i}
               isFirst={start + i === 0}
               isLast={start + i === items.length - 1}
+              rowId={rowId}
               onFocusItem={handleFocus}
               onSelect={onSelect}
             />

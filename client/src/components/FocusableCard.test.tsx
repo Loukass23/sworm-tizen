@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import { FocusableCard } from "./FocusableCard"
+import { setFocus } from "@/lib/navigation"
+import { catalogFocusKey } from "@/lib/keys"
 import type { CatalogItem } from "@/lib/api"
 
 function item(overrides: Partial<CatalogItem> = {}): CatalogItem {
@@ -64,5 +66,38 @@ describe("FocusableCard", () => {
       />,
     )
     expect(screen.getByText("T")).toBeInTheDocument()
+  })
+
+  it("scopes focus keys by row so a duplicate title stays independent", () => {
+    const matrix = item({ rating: 8.8 })
+    const { container } = render(
+      <>
+        <FocusableCard
+          item={matrix}
+          index={0}
+          isFirst
+          isLast
+          rowId="row-a"
+          onFocusItem={vi.fn()}
+          onSelect={noop}
+        />
+        <FocusableCard
+          item={matrix}
+          index={0}
+          isFirst
+          isLast
+          rowId="row-b"
+          onFocusItem={vi.fn()}
+          onSelect={noop}
+        />
+      </>,
+    )
+
+    act(() => {
+      setFocus(catalogFocusKey(matrix, "row-a"))
+    })
+
+    // Only the row-a copy lights up; without row scoping both would.
+    expect(container.querySelectorAll('.card[data-focused="true"]')).toHaveLength(1)
   })
 })

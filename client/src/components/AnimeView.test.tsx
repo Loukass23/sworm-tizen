@@ -57,7 +57,7 @@ describe("AnimeView", () => {
     expect(screen.getAllByText("Fullmetal Alchemist: Brotherhood").length).toBeGreaterThan(0)
 
     act(() => {
-      setFocus("card-mal-5114")
+      setFocus("card-filter=airing:mal-5114")
     })
     fireEvent.keyDown(window, { key: "Enter" })
 

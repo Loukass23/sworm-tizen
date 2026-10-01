@@ -84,10 +84,17 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
     }
   }, [reloadToken])
 
-  const rows = [ROOM_NAV_KEYS, ...shelves.map((shelf) => shelf.items.map(catalogFocusKey))]
+  const rows = [
+    ROOM_NAV_KEYS,
+    ...shelves.map((shelf) =>
+      shelf.items.map((item) => catalogFocusKey(item, shelf.title)),
+    ),
+  ]
   useScopeLayout("root", !loadError ? { mode: "grid", rows } : { mode: "auto" })
 
-  const firstKey = shelves[0]?.items[0] ? catalogFocusKey(shelves[0].items[0]) : roomNavKey(room)
+  const firstKey = shelves[0]?.items[0]
+    ? catalogFocusKey(shelves[0].items[0], shelves[0].title)
+    : roomNavKey(room)
   useEffect(() => {
     void setFocus(firstKey)
   }, [firstKey])
@@ -120,7 +127,7 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
       <div className="library__head">
         <h1 className="library__title">Library</h1>
       </div>
-      <div className="library__body">
+      <div className="library__body" data-room-scroll>
         {loadError && !loading ? (
           <OfflineState onRetry={reload} />
         ) : loading && shelves.length === 0 ? (
@@ -132,6 +139,7 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
                 key={shelf.title}
                 title={shelf.title}
                 items={shelf.items}
+                rowId={shelf.title}
                 onFocusItem={() => undefined}
                 onSelect={(item) => void openItem(item)}
               />

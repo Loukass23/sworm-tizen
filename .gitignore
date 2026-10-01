@@ -8,7 +8,7 @@ node_modules/
 **/target/
 **/*.rs.bk
 
-# Vite / client build output
+# Vite / client build output (plain web build served by the Rust backend)
 client/dist/
 dist/
 
@@ -36,5 +36,17 @@ Thumbs.db
 # Tizen / WebOS packaging artifacts
 *.wgt
 *.tpk
-client/wgt/
-client/dist/.buildResult/
+# Tizen web project (client/tizen) — generated files:
+#   config.xml  <- generated from config.template.xml at build time
+#   index.html / assets/  <- Vite `--mode tizen` output
+#   *.wgt       <- the signed package
+client/tizen/config.xml
+client/tizen/index.html
+client/tizen/assets/
+client/tizen/author-signature.xml
+client/tizen/signature1.xml
+client/tizen/.manifest.tmp
+client/tizen/Release/
+client/tizen/.tizen-rds/
+client/tizen/.buildResult/
+client/tizen/.sign/

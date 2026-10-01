@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:tizen": "tsc -b && vite build --mode tizen && node scripts/tizen-sync.mjs",
+    "build:tizen": "tsc -b && node scripts/tizen-prepare.mjs clean && vite build --mode tizen && node scripts/tizen-prepare.mjs config",
     "package:wgt": "node scripts/package-wgt.mjs",
     "deploy:tizen": "node scripts/deploy-tizen.mjs",
     "launch:tizen": "node scripts/deploy-tizen.mjs --launch-only",

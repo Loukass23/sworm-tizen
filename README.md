@@ -159,21 +159,32 @@ SWORMHARBOR_CLIENT_DIST=client/dist SWORMHARBOR_MEDIA_ROOT=/path/to/media pnpm d
 
 ## Tizen packaging & debug
 
+`client/tizen/` **is** the Tizen web project — it holds `config.xml`, `icon.png`,
+`.tproject`, `tizen_web_project.yaml` **and** the built app (`index.html`,
+`assets/`), so Tizen Studio / the VS Code extension see one complete project.
+`config.xml` is generated from `config.template.xml` at build time, and the
+signed `.wgt` lands back in `client/tizen/`.
+
 ### Packaging
 
-> Requires Tizen Studio and the `tizen` CLI on `PATH`, plus a **Samsung** signing
-> profile (default: **`SwormHarbor`**, override with `TIZEN_PROFILE` / `--profile`).
-> `SWORMHARBOR_SERVER_IP` (or `client/.env`) sets the Smart Hub preview URL baked
-> into `config.xml` and the API base the app talks to.
+> Requires a Tizen SDK on `PATH` (Tizen Studio **or** the VS Code extension — the
+> scripts pick one; see _Tizen SDK selection_), plus a **Samsung** signing
+> profile (default **`SwormHarbor`**, override with `TIZEN_PROFILE` / `--profile`).
+> `SWORMHARBOR_SERVER_IP` (or `client/.env`) is baked into `config.xml` and used
+> as the API base the app talks to.
 
 ```bash
 pnpm build:tizen      # tsc + `vite build --mode tizen` (injects $WEBAPIS/webapis/webapis.js)
-                      # then copies config.xml / project metadata into client/dist
+                      # -> writes index.html/assets + config.xml into client/tizen
 
-pnpm package:wgt      # build:tizen + sync + signed `tizen package -t wgt -s SwormHarbor -- ./dist`
+pnpm package:wgt      # build:tizen + signed `tizen package -t wgt -s SwormHarbor -- client/tizen`
+                      # -> client/tizen/SwormHarbor.wgt
                       # override profile:  TIZEN_PROFILE=MyProfile pnpm package:wgt
                       # skip rebuild:      pnpm package:wgt --skip-build
 ```
+
+> `pnpm build:client` (without `--mode tizen`) still produces the plain web build
+> in `client/dist/`, which the Rust backend serves over HTTP.
 
 `config.xml` already carries the deep-link privilege (`application.launch`), AVPlay privilege, and the Smart Hub `use.preview` metadata pointing at `http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json`.
 

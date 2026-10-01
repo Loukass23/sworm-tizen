@@ -16,9 +16,10 @@
 
     <tizen:profile name="tv-samsung" />
 
-    <!-- Smart Hub "Dynamic Preview": served by the Rust backend. The IP is a
-         placeholder replaced at build time by scripts/tizen-sync.mjs from the
-         SWORMHARBOR_SERVER_IP environment variable. -->
+    <!-- Smart Hub "Dynamic Preview": served by the Rust backend. The
+         `YOUR_SERVER_IP` placeholder is replaced at build time by
+         scripts/tizen-prepare.mjs from SWORMHARBOR_SERVER_IP (or client/.env),
+         producing the generated config.xml. -->
     <tizen:metadata key="http://samsung.com/tv/metadata/use.preview"
         value="http://YOUR_SERVER_IP:8080/api/v1/tizen/preview.json" />
 

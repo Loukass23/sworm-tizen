@@ -6,7 +6,8 @@ import { useTizenSdk } from "./tizen-sdk.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const clientRoot = resolve(here, "..")
-const wgtDir = resolve(clientRoot, "wgt")
+// The Tizen web project root (config.xml + built assets + the signed .wgt).
+const wgtDir = resolve(clientRoot, "tizen")
 
 const APP_ID = "SwormHarborApp.SwormHarbor"
 const PKG_ID = "SwormHarborApp"

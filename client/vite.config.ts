@@ -30,7 +30,7 @@ function tizenWebApisInject(): Plugin {
 }
 
 // https://vite.dev/config/
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
   // Tizen widgets load assets relative to index.html, so production builds use
   // a relative base while the dev server keeps "/" (needed for the proxy).
   base: command === "build" ? "./" : "/",
@@ -44,8 +44,13 @@ export default defineConfig(({ command }) => ({
     target: "es2022",
     cssMinify: "lightningcss",
     sourcemap: false,
-    outDir: "dist",
-    emptyOutDir: true,
+    // `client/tizen` is the single Tizen web project (config.xml + icon + the
+    // built index.html/assets), so the Tizen Studio / VS Code extension sees one
+    // complete app. Never empty it — that would delete config.xml/icon.png; the
+    // `build:tizen` script cleans just the generated files first.
+    // The plain web build (served by the Rust backend) goes to `client/dist`.
+    outDir: mode === "tizen" ? "tizen" : "dist",
+    emptyOutDir: mode !== "tizen",
   },
   server: {
     // Expose on the LAN so the Tizen / WebOS target can reach the dev server.

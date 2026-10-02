@@ -73,7 +73,10 @@ pub fn router() -> Router<AppState> {
             get(settings::get_app_settings).put(settings::put_app_settings),
         )
         .route("/api/v1/harbor/detect", get(harbor::detect_backups))
-        .route("/api/v1/harbor/import", post(harbor::import_backup))
+        .route(
+            "/api/v1/harbor/import",
+            post(harbor::import_backup).layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024)),
+        )
         .route("/api/v1/harbor/export", get(harbor::export_backup))
         .route("/api/v1/remote/room", post(remote::create_room))
         .route("/api/remote", get(remote::ws))

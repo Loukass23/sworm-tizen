@@ -197,3 +197,19 @@ export async function initRemoteHost(): Promise<void> {
     started = false
   }
 }
+
+/** Force reconnect / get a new code for the companion remote host. */
+export async function refreshRemoteHost(): Promise<void> {
+  if (reconnectTimer != null) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  if (socket) {
+    socket.close()
+    socket = null
+  }
+  started = false
+  code = null
+  await initRemoteHost()
+}
+

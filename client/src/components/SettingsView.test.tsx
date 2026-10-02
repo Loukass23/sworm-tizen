@@ -19,6 +19,16 @@ vi.mock("@/lib/api", async (importOriginal) => {
   }
 })
 
+vi.mock("@/lib/remoteHost", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/remoteHost")>()
+  return {
+    ...actual,
+    getRemoteCode: vi.fn(() => "ABC123"),
+    useRemoteStatus: vi.fn(() => "connected"),
+    refreshRemoteHost: vi.fn(),
+  }
+})
+
 import { detectHarborBackups, fetchProviders, fetchTrackingStatus } from "@/lib/api"
 
 const status = (
@@ -105,4 +115,54 @@ describe("SettingsView", () => {
       screen.getByRole("button", { name: "Import harbor-backup-2026-10-01.harbx" }),
     ).toBeInTheDocument()
   })
+
+  it("navigates downwards with dpad from room nav to buttons to themes", async () => {
+    vi.mocked(fetchProviders).mockResolvedValue({ addons: [], torbox_configured: false })
+    vi.mocked(fetchTrackingStatus).mockResolvedValue(status())
+
+    render(<SettingsView onNavigate={vi.fn()} />)
+    await screen.findByRole("button", { name: "Theme Nord" })
+
+    const { getCurrentFocusKey, setFocus } = await import("@/lib/navigation")
+    const { fireEvent, act } = await import("@testing-library/react")
+
+    expect(screen.getByRole("button", { name: "New pairing code" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Export backup" })).toBeInTheDocument()
+
+    act(() => {
+      setFocus("room-settings")
+    })
+    expect(getCurrentFocusKey()).toBe("room-settings")
+
+    // Down from room-settings to Remote section
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(getCurrentFocusKey()).toBe("settings-remote-refresh")
+
+    // Down to Tracking section
+    await new Promise((r) => setTimeout(r, 50))
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(getCurrentFocusKey()).toBe("settings-simkl")
+
+    // Down to Harbor Backup section
+    await new Promise((r) => setTimeout(r, 50))
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(getCurrentFocusKey()).toBe("settings-harbor-export")
+
+    // Down to Appearance section Row 0
+    await new Promise((r) => setTimeout(r, 50))
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(getCurrentFocusKey()).toBe("theme-cool-grey")
+
+    // Down to Appearance section Row 1
+    await new Promise((r) => setTimeout(r, 50))
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(getCurrentFocusKey()).toBe("theme-tokyo-night")
+
+    // Down to Appearance section Row 2
+    await new Promise((r) => setTimeout(r, 50))
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(getCurrentFocusKey()).toBe("theme-aurora")
+  })
 })
+
+

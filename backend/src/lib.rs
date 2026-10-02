@@ -51,5 +51,6 @@ pub fn app(state: AppState) -> Router {
         .fallback_service(serve_client)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
+        .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
         .with_state(state)
 }

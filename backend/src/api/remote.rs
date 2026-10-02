@@ -446,18 +446,24 @@ const PAGE: &str = r##"<!doctype html>
   el("backupFileInput").addEventListener("change", function(e) {
     var file = e.target.files && e.target.files[0];
     if (!file) return;
-    el("backupMsg").textContent = "Uploading and restoring backup…";
+    var sizeLabel = file.size ? " (" + Math.round(file.size / 1024) + " KB)" : "";
+    el("backupMsg").textContent = "Uploading and restoring backup" + sizeLabel + "…";
     var reader = new FileReader();
     reader.onload = function(evt) {
       fetch("/api/v1/harbor/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ raw_json: evt.target.result })
+        body: evt.target.result
       })
-      .then(function(r) { return r.json(); })
+      .then(function(r) {
+        if (!r.ok) {
+          return r.text().then(function(t) { throw new Error("HTTP " + r.status + ": " + t); });
+        }
+        return r.json();
+      })
       .then(function(res) {
         if (res.success) {
-          el("backupMsg").textContent = "Success! Restored " + res.imported.settings + " settings, " + res.imported.addons + " addons, " + res.imported.favorites + " favorites.";
+          el("backupMsg").textContent = "Success! Restored " + res.imported.settings + " settings, " + res.imported.addons + " addons, " + res.imported.favorites + " favorites, " + res.imported.resume + " resume.";
         } else {
           el("backupMsg").textContent = "Import failed: " + (res.error || "unknown");
         }

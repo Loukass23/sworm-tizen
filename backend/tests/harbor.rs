@@ -200,3 +200,25 @@ async fn export_generates_valid_harbor_backup() {
     let resume_str = export["data"]["harbor.resume"].as_str().unwrap();
     assert!(resume_str.contains("tt2222222|s1e3"));
 }
+
+#[tokio::test]
+async fn import_large_harbor_backup_file() {
+    let harness = common::harness().await;
+
+    // Read the actual 4.3MB backup file
+    let path = std::path::Path::new("harbor-backup/harbor-backup-2026-10-01.harbx");
+    if !path.exists() {
+        return;
+    }
+    let content = std::fs::read_to_string(path).expect("read backup file");
+
+    let (status, bytes) = common::post_json(&harness.router, "/api/v1/harbor/import", &content).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let res: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(res["success"], true);
+    let imported = &res["imported"];
+    println!("Imported from 4.3MB backup: {imported:?}");
+    assert!(imported["settings"].as_u64().unwrap_or(0) > 0 || imported["addons"].as_u64().unwrap_or(0) > 0 || imported["resume"].as_u64().unwrap_or(0) > 0);
+}
+

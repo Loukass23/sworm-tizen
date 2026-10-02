@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { getCurrentFocusKey, setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
 import { applyTheme, DEFAULT_THEME_ID, THEME_PRESETS, type ThemePreset } from "@/lib/themes"
 import { setSetting, useSetting } from "@/lib/settings"
@@ -7,6 +7,7 @@ import { RoomNav } from "./shell/RoomNav"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 import {
   detectHarborBackups,
+  exportHarborBackup,
   fetchProviders,
   fetchTrackingStatus,
   importHarborBackup,
@@ -19,7 +20,7 @@ import {
   type ProvidersInfo,
   type TrackingStatus,
 } from "@/lib/api"
-import { getRemoteCode, useRemoteStatus } from "@/lib/remoteHost"
+import { getRemoteCode, refreshRemoteHost, useRemoteStatus } from "@/lib/remoteHost"
 import { generateQrDataUrl } from "@/lib/qrcode"
 
 interface SettingsViewProps {
@@ -28,8 +29,10 @@ interface SettingsViewProps {
   onTrackingChanged?: () => void
 }
 
+const REMOTE_REFRESH_KEY = "settings-remote-refresh"
 const SIMKL_KEY = "settings-simkl"
 const SCAN_KEY = "settings-scan"
+const EXPORT_BACKUP_KEY = "settings-harbor-export"
 const THEME_KEY = "theme"
 const HARBOR_BACKUP_PREFIX = "settings-harbor-file-"
 
@@ -60,9 +63,8 @@ function syncLabel(sync: SyncStatus): string {
 }
 
 /**
- * Settings room: configured stream sources (read-only), the tracker device-code
- * connection, and a library rescan. SwormHarbor keeps all secrets on the backend, so
- * this screen only ever renders non-sensitive summaries.
+ * Settings room: companion remote pairing, tracking, Harbor backups, theme presets,
+ * and stream source summaries.
  */
 export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProps) {
   const [providers, setProviders] = useState<ProvidersInfo | null>(null)
@@ -78,6 +80,7 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
   const [backupFiles, setBackupFiles] = useState<HarborDetectedFile[]>([])
   const [backupMessage, setBackupMessage] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   const refresh = useCallback(async () => {
     const [providersResult, statusResult, backupsResult] = await Promise.allSettled([
@@ -130,22 +133,29 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
     }
   }, [remoteCode])
 
-  const [initialTheme] = useState(activeTheme)
-
   const backupKeys = backupFiles.map((_, i) => `${HARBOR_BACKUP_PREFIX}${i}`)
+  const backupActionKeys = [...backupKeys, EXPORT_BACKUP_KEY]
 
+  // Spatial grid layout: RoomNav -> Remote -> Tracking -> Backup -> Themes
   useScopeLayout("root", {
     mode: "grid",
     rows: [
       ROOM_NAV_KEYS,
+      ...(remoteCode ? [[REMOTE_REFRESH_KEY]] : []),
       [SIMKL_KEY, SCAN_KEY],
-      ...(backupKeys.length > 0 ? [backupKeys] : []),
+      backupActionKeys,
       ...THEME_ROWS,
     ],
   })
+
+  // When Settings mounts, ensure focus lands on the settings room chip if nothing is active
   useEffect(() => {
-    void setFocus(`theme-${initialTheme}`)
-  }, [initialTheme])
+    const navKey = roomNavKey("settings")
+    if (!getCurrentFocusKey()) {
+      void setFocus(navKey)
+    }
+  }, [])
+
   useBackKey(() => {
     const navKey = roomNavKey("settings")
     if (getCurrentFocusKey() !== navKey) {
@@ -215,6 +225,28 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
     [refresh, onTrackingChanged],
   )
 
+  const handleExportBackup = useCallback(async () => {
+    setExporting(true)
+    setBackupMessage("Exporting Harbor backup…")
+    try {
+      const res = await exportHarborBackup()
+      if (res.filename) {
+        setBackupMessage(`Exported backup as ${res.filename} in harbor-backup/`)
+        await refresh()
+      } else {
+        setBackupMessage("Backup exported successfully.")
+      }
+    } catch {
+      setBackupMessage("Error exporting backup.")
+    } finally {
+      setExporting(false)
+    }
+  }, [refresh])
+
+  const handleRefreshRemote = useCallback(async () => {
+    await refreshRemoteHost()
+  }, [])
+
   const rescan = useCallback(async () => {
     setScanMessage("Scanning…")
     await triggerScan()
@@ -230,28 +262,42 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
 
         <header className="settings__header">
           <h1 className="settings__title">Settings</h1>
-          <p className="settings__subtitle">Sources, tracking, and library maintenance.</p>
+          <p className="settings__subtitle">Companion remote, tracking, backup, and appearance.</p>
         </header>
 
-        <section className="settings__section" aria-label="Sources">
-          <h2 className="settings__section-title">Sources</h2>
-          {providers && providers.addons.length > 0 ? (
-            <ul className="settings__list">
-              {providers.addons.map((addon) => (
-                <li key={addon.url} className="settings__row">
-                  <span className="settings__row-label">Addon</span>
-                  <span className="settings__row-value">{addon.host}</span>
-                </li>
-              ))}
-            </ul>
+        <section className="settings__section" aria-label="Remote">
+          <h2 className="settings__section-title">Phone remote</h2>
+          {remoteCode ? (
+            <div className="settings__remote-pair">
+              {remoteCode && qrDataUrl ? (
+                <img
+                  className="settings__qr"
+                  src={qrDataUrl}
+                  alt={`QR code to pair remote with code ${remoteCode}`}
+                  width={200}
+                  height={200}
+                />
+              ) : null}
+              <div className="settings__remote-info">
+                <p className="settings__hint">
+                  Scan the QR code with your phone camera, or open
+                  <span className="simkl__url"> {remotePageUrl()}</span>
+                </p>
+                <p className="settings__code">{remoteCode}</p>
+                <div className="settings__actions">
+                  <ActionButton
+                    focusKey={REMOTE_REFRESH_KEY}
+                    label="New pairing code"
+                    onSelect={handleRefreshRemote}
+                  />
+                </div>
+              </div>
+            </div>
           ) : (
-            <p className="settings__hint">
-              No Stremio addons configured. Set <code>STREMIO_ADDONS</code> on the backend.
+            <p className="settings__status">
+              {remoteStatus === "error" ? "Remote unavailable." : "Starting the remote…"}
             </p>
           )}
-          <p className="settings__hint">
-            TorBox: {providers?.torbox_configured ? "configured" : "not configured"}
-          </p>
         </section>
 
         <section className="settings__section" aria-label="Tracking">
@@ -299,12 +345,26 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
                     onSelect={() => handleImportBackup(file.name)}
                   />
                 ))}
+                <ActionButton
+                  focusKey={EXPORT_BACKUP_KEY}
+                  label={exporting ? "Exporting…" : "Export backup"}
+                  onSelect={handleExportBackup}
+                />
               </div>
             </>
           ) : (
-            <p className="settings__hint">
-              No <code>.harbx</code> backup detected in <code>harbor-backup/</code>.
-            </p>
+            <>
+              <p className="settings__hint">
+                No <code>.harbx</code> backup detected in <code>harbor-backup/</code>.
+              </p>
+              <div className="settings__actions">
+                <ActionButton
+                  focusKey={EXPORT_BACKUP_KEY}
+                  label={exporting ? "Exporting…" : "Export backup"}
+                  onSelect={handleExportBackup}
+                />
+              </div>
+            </>
           )}
           {backupMessage && <p className="settings__hint">{backupMessage}</p>}
         </section>
@@ -326,37 +386,30 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
           </div>
         </section>
 
-        <section className="settings__section" aria-label="Remote">
-          <h2 className="settings__section-title">Phone remote</h2>
-          {remoteCode ? (
-            <div className="settings__remote-pair">
-              {qrDataUrl && (
-                <img
-                  className="settings__qr"
-                  src={qrDataUrl}
-                  alt={`QR code to pair remote with code ${remoteCode}`}
-                  width={200}
-                  height={200}
-                />
-              )}
-              <div className="settings__remote-info">
-                <p className="settings__hint">
-                  Scan the QR code with your phone camera, or open
-                  <span className="simkl__url"> {remotePageUrl()}</span>
-                </p>
-                <p className="settings__code">{remoteCode}</p>
-              </div>
-            </div>
+        <section className="settings__section" aria-label="Sources">
+          <h2 className="settings__section-title">Sources</h2>
+          {providers && providers.addons.length > 0 ? (
+            <ul className="settings__list">
+              {providers.addons.map((addon) => (
+                <li key={addon.url} className="settings__row">
+                  <span className="settings__row-label">Addon</span>
+                  <span className="settings__row-value">{addon.host}</span>
+                </li>
+              ))}
+            </ul>
           ) : (
-            <p className="settings__status">
-              {remoteStatus === "error" ? "Remote unavailable." : "Starting the remote…"}
+            <p className="settings__hint">
+              No Stremio addons configured. Set <code>STREMIO_ADDONS</code> on the backend.
             </p>
           )}
+          <p className="settings__hint">
+            TorBox: {providers?.torbox_configured ? "configured" : "not configured"}
+          </p>
         </section>
 
         <section className="settings__section" aria-label="About">
           <h2 className="settings__section-title">About</h2>
-          <p className="settings__hint">SwormHarbor · direct play · Tizen 9.0</p>
+          <p className="settings__hint">SwormHarbor · direct play · Tizen 8.0+</p>
         </section>
       </div>
     </div>
@@ -372,14 +425,34 @@ function ActionButton({
   label: string
   onSelect: () => void
 }) {
+  const elRef = useRef<HTMLButtonElement | null>(null)
   const { ref, focused } = useFocusable({
     focusKey,
     onEnterPress: onSelect,
     accessibilityLabel: label,
   })
+
+  useEffect(() => {
+    if (focused && elRef.current) {
+      try {
+        elRef.current.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })
+      } catch {
+        // Safe fallback in test or headless environments
+      }
+    }
+  }, [focused])
+
+  const setRefs = useCallback(
+    (el: HTMLButtonElement | null) => {
+      elRef.current = el
+      ref(el)
+    },
+    [ref],
+  )
+
   return (
     <button
-      ref={ref}
+      ref={setRefs}
       type="button"
       data-focused={focused}
       className="player__btn tv-focusable"
@@ -400,14 +473,34 @@ function ThemeCard({
   active: boolean
   onSelect: () => void
 }) {
+  const elRef = useRef<HTMLButtonElement | null>(null)
   const { ref, focused } = useFocusable({
     focusKey: `theme-${preset.id}`,
     onEnterPress: onSelect,
     accessibilityLabel: `Theme ${preset.name}`,
   })
+
+  useEffect(() => {
+    if (focused && elRef.current) {
+      try {
+        elRef.current.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })
+      } catch {
+        // Safe fallback in test or headless environments
+      }
+    }
+  }, [focused])
+
+  const setRefs = useCallback(
+    (el: HTMLButtonElement | null) => {
+      elRef.current = el
+      ref(el)
+    },
+    [ref],
+  )
+
   return (
     <button
-      ref={ref}
+      ref={setRefs}
       type="button"
       data-focused={focused}
       data-active={active}

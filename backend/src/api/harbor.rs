@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use axum::extract::State;
 use axum::Json;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::db::Database;
@@ -18,20 +18,6 @@ use crate::error::{AppError, AppResult};
 use crate::providers;
 use crate::AppState;
 
-#[derive(Debug, Deserialize)]
-pub struct ImportInput {
-    #[serde(default)]
-    pub filename: Option<String>,
-    #[serde(default)]
-    pub raw_json: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-pub enum ImportPayload {
-    Wrap(ImportInput),
-    Direct(Value),
-}
 
 #[derive(Debug, Default, Serialize)]
 pub struct ImportStats {
@@ -95,55 +81,52 @@ pub async fn detect_backups(State(_state): State<AppState>) -> Json<Value> {
 /// `POST /api/v1/harbor/import` — import settings, addons, favorites, and progress
 pub async fn import_backup(
     State(state): State<AppState>,
-    Json(payload): Json<ImportPayload>,
+    Json(payload): Json<Value>,
 ) -> AppResult<Json<Value>> {
-    let envelope: Value = match payload {
-        ImportPayload::Direct(val) if val.get("data").is_some() => val,
-        ImportPayload::Wrap(input) => {
-            let content = if let Some(raw) = input.raw_json.filter(|s| !s.trim().is_empty()) {
-                raw
-            } else {
-                let mut target_path: Option<PathBuf> = None;
-                if let Some(ref filename) = input.filename {
-                    for dir in backup_search_dirs() {
-                        let candidate = dir.join(filename);
-                        if candidate.is_file() {
-                            target_path = Some(candidate);
-                            break;
-                        }
-                    }
-                } else {
-                    // Pick the newest .harbx file found
-                    let mut newest: Option<(PathBuf, std::time::SystemTime)> = None;
-                    for dir in backup_search_dirs() {
-                        if let Ok(entries) = std::fs::read_dir(&dir) {
-                            for entry in entries.flatten() {
-                                let path = entry.path();
-                                if path.extension().and_then(|ext| ext.to_str()) == Some("harbx") {
-                                    let mtime = entry
-                                        .metadata()
-                                        .and_then(|m| m.modified())
-                                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                                    if newest.as_ref().map(|(_, t)| mtime > *t).unwrap_or(true) {
-                                        newest = Some((path, mtime));
-                                    }
-                                }
+    let envelope: Value = if payload.get("data").is_some() {
+        // Direct .harbx backup JSON object
+        payload
+    } else if let Some(raw) = payload.get("raw_json").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        serde_json::from_str(raw)
+            .map_err(|e| AppError::BadRequest(format!("invalid JSON in raw_json: {e}")))?
+    } else {
+        // File on disk
+        let mut target_path: Option<PathBuf> = None;
+        if let Some(filename) = payload.get("filename").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+            for dir in backup_search_dirs() {
+                let candidate = dir.join(filename);
+                if candidate.is_file() {
+                    target_path = Some(candidate);
+                    break;
+                }
+            }
+        } else {
+            // Pick the newest .harbx file found
+            let mut newest: Option<(PathBuf, std::time::SystemTime)> = None;
+            for dir in backup_search_dirs() {
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.extension().and_then(|ext| ext.to_str()) == Some("harbx") {
+                            let mtime = entry
+                                .metadata()
+                                .and_then(|m| m.modified())
+                                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                            if newest.as_ref().map(|(_, t)| mtime > *t).unwrap_or(true) {
+                                newest = Some((path, mtime));
                             }
                         }
                     }
-                    target_path = newest.map(|(p, _)| p);
                 }
-
-                let path = target_path.ok_or(AppError::NotFound)?;
-
-                std::fs::read_to_string(&path)
-                    .map_err(|e| AppError::Internal(format!("failed to read {}: {e}", path.display())))?
-            };
-
-            serde_json::from_str(&content)
-                .map_err(|e| AppError::BadRequest(format!("invalid JSON in backup: {e}")))?
+            }
+            target_path = newest.map(|(p, _)| p);
         }
-        ImportPayload::Direct(val) => val,
+
+        let path = target_path.ok_or(AppError::NotFound)?;
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| AppError::Internal(format!("failed to read {}: {e}", path.display())))?;
+        serde_json::from_str(&content)
+            .map_err(|e| AppError::BadRequest(format!("invalid JSON in backup: {e}")))?
     };
 
     let data = envelope

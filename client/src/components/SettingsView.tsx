@@ -393,7 +393,9 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
               {providers.addons.map((addon) => (
                 <li key={addon.url} className="settings__row">
                   <span className="settings__row-label">Addon</span>
-                  <span className="settings__row-value">{addon.host}</span>
+                  <span className="settings__row-value">
+                    {addon.name ? (addon.name !== addon.host ? `${addon.name} · ${addon.host}` : addon.name) : addon.host}
+                  </span>
                 </li>
               ))}
             </ul>

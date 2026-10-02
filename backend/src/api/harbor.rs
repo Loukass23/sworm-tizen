@@ -276,11 +276,7 @@ pub async fn parse_and_apply_harbor_data(
                                 |r| r.get::<_, String>(0),
                             )
                             .unwrap_or_default();
-                        let mut merged: Vec<String> = current_raw
-                            .split('|')
-                            .map(|s| s.trim().to_owned())
-                            .filter(|s| !s.is_empty())
-                            .collect();
+                        let mut merged: Vec<String> = providers::split_addons(&current_raw);
 
                         for url in imported_urls {
                             if !merged.iter().any(|existing| existing == &url) {
@@ -289,8 +285,8 @@ pub async fn parse_and_apply_harbor_data(
                             }
                         }
 
-                        let joined = merged.join("|");
-                        let _ = set_setting_conn(&conn, providers::SETTING_STREMIO_ADDONS, &joined, now);
+                        let json_val = serde_json::to_string(&merged).unwrap_or_else(|_| merged.join(","));
+                        let _ = set_setting_conn(&conn, providers::SETTING_STREMIO_ADDONS, &json_val, now);
                     }
                 }
             }

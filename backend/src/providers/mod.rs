@@ -470,11 +470,70 @@ pub fn meta_addon_bases(configured: &[String]) -> Vec<String> {
     bases
 }
 
-fn split_addons(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .collect()
+pub fn split_addons(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    // If stored as JSON array: ["url1", "url2"]
+    if trimmed.starts_with('[') {
+        if let Ok(urls) = serde_json::from_str::<Vec<String>>(trimmed) {
+            return urls
+                .into_iter()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+    }
+
+    // Delimited URLs: URLs can contain commas, pipes, query parameters in their path
+    // (e.g. Torrentio config: qualityfilter=scr,threed,cam,unknown,other%7Ctorbox=...).
+    // An addon URL always begins with http:// or https://.
+    // We locate each occurrence of "http://" or "https://".
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i < trimmed.len() {
+        let remainder = &trimmed[i..];
+        if remainder.starts_with("https://") {
+            starts.push(i);
+            i += "https://".len();
+        } else if remainder.starts_with("http://") {
+            starts.push(i);
+            i += "http://".len();
+        } else {
+            i += 1;
+        }
+    }
+
+    if starts.is_empty() {
+        return trimmed
+            .split([',', '|', '\n', '\r'])
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+
+    let mut urls = Vec::with_capacity(starts.len());
+    for (idx, &start) in starts.iter().enumerate() {
+        let end = if idx + 1 < starts.len() {
+            starts[idx + 1]
+        } else {
+            trimmed.len()
+        };
+        let mut slice = trimmed[start..end].trim();
+        while let Some(last) = slice.chars().last() {
+            if last == ',' || last == '|' || last.is_whitespace() {
+                slice = &slice[..slice.len() - last.len_utf8()];
+            } else {
+                break;
+            }
+        }
+        let clean = slice.trim();
+        if !clean.is_empty() {
+            urls.push(clean.to_owned());
+        }
+    }
+    urls
 }
 
 #[cfg(test)]
@@ -590,5 +649,29 @@ mod tests {
     fn meta_addon_bases_recognises_configured_cinemeta_manifest() {
         let bases = meta_addon_bases(&[format!("{}/manifest.json", streams::DEFAULT_META_ADDON)]);
         assert_eq!(bases.len(), 1);
+    }
+
+    #[test]
+    fn split_addons_handles_json_array() {
+        let json_str = r#"["https://torrentio.strem.fun/manifest.json", "https://mediafusion.elfhosted.com/manifest.json"]"#;
+        let urls = split_addons(json_str);
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0], "https://torrentio.strem.fun/manifest.json");
+        assert_eq!(urls[1], "https://mediafusion.elfhosted.com/manifest.json");
+    }
+
+    #[test]
+    fn split_addons_preserves_internal_commas_and_pipes() {
+        let raw = "https://torrentio.strem.fun/qualityfilter=scr,threed,cam,unknown,other%7Ctorbox=1649c0b4-f481-4982-9236-470cb410bfc3|https://mediafusion.elfhosted.com/D-FJ8Ak1wYSFG1k6Db14Z3plTkPNiiA6L4M_Bwe5uYVQ";
+        let urls = split_addons(raw);
+        assert_eq!(urls.len(), 2);
+        assert_eq!(
+            urls[0],
+            "https://torrentio.strem.fun/qualityfilter=scr,threed,cam,unknown,other%7Ctorbox=1649c0b4-f481-4982-9236-470cb410bfc3"
+        );
+        assert_eq!(
+            urls[1],
+            "https://mediafusion.elfhosted.com/D-FJ8Ak1wYSFG1k6Db14Z3plTkPNiiA6L4M_Bwe5uYVQ"
+        );
     }
 }

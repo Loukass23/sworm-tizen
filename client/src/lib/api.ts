@@ -665,6 +665,7 @@ export function animeToCatalogItem(item: AnimeItem): CatalogItem {
 export interface ProviderSource {
   url: string
   host: string
+  name?: string
 }
 
 /** Read-only summary of the configured stream sources (secrets omitted). */

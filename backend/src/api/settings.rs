@@ -28,7 +28,20 @@ pub async fn sources(State(state): State<AppState>) -> Json<Value> {
                 .next()
                 .unwrap_or(base)
                 .to_owned();
-            json!({ "url": base, "host": host })
+            let name = if host.contains("torrentio") {
+                "Torrentio".to_string()
+            } else if host.contains("mediafusion") {
+                "MediaFusion".to_string()
+            } else if host.contains("comet") {
+                "Comet".to_string()
+            } else if host.contains("aiostreams") {
+                "AIOStreams".to_string()
+            } else if host.contains("cinemeta") {
+                "Cinemeta".to_string()
+            } else {
+                host.clone()
+            };
+            json!({ "url": base, "host": host, "name": name })
         })
         .collect();
 

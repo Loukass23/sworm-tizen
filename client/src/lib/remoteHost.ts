@@ -133,13 +133,25 @@ export function publishSnapshot(snapshot: RemoteSnapshot): void {
 /** Turn a phone navigation command into the keyboard event the nav layer reads. */
 export function dispatchNavKey(key: RemoteNavKey): void {
   if (typeof window === "undefined") return
+  const domKey = NAV_TO_DOM_KEY[key]
   window.dispatchEvent(
     new KeyboardEvent("keydown", {
-      key: NAV_TO_DOM_KEY[key],
+      key: domKey,
       bubbles: true,
       cancelable: true,
     }),
   )
+  // Cards dispatch their select on keyup (so a long press can open a menu);
+  // without a matching keyup a phone "select" on a card would do nothing.
+  if (key === "select") {
+    window.dispatchEvent(
+      new KeyboardEvent("keyup", {
+        key: domKey,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  }
 }
 
 function scheduleReconnect(): void {

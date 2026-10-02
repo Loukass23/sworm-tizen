@@ -1,17 +1,9 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react"
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { toAbsoluteUrl } from "@/lib/api"
+import { reportClientError } from "@/lib/reportError"
+import { readAudioTracks, type AudioTrack } from "./audioTracks"
 
 export type PlayerPlaybackState = "none" | "idle" | "ready" | "playing" | "paused"
-
-/** A selectable audio track exposed to the OSD. */
-export interface AudioTrack {
-  /** Native track index, passed back to `setSelectTrack("AUDIO", index)`. */
-  index: number
-  /** ISO-ish language code (`eng`, `fre`, …) when it could be determined. */
-  language: string | null
-  /** Display label; falls back to `Track <n>` when no language is known. */
-  label: string
-}
 
 export interface MediaSurfaceHandle {
   play: () => Promise<void>
@@ -42,8 +34,27 @@ export interface MediaSurfaceProps {
 
 const IS_TIZEN = typeof window !== "undefined" && !!window.webapis?.avplay
 
+/** Bound the native `prepareAsync` handshake so a hung open still fails over. */
+const PREPARE_TIMEOUT_MS = 15_000
+
+/** Bound AVPlay's own buffering wait so a stalled buffer surfaces as an error. */
+const AVPLAY_BUFFER_TIMEOUT_MS = 30_000
+
 function avplay(): WebApisAvPlay | undefined {
   return window.webapis?.avplay
+}
+
+/**
+ * jsdom does not implement `HTMLMediaElement.play()`, and a checked attribute
+ * is not guaranteed to return a Promise on every real engine either. Normalise
+ * both cases into a resolved promise so the imperative handle is total.
+ */
+function safePlay(video: HTMLVideoElement): Promise<void> {
+  try {
+    return Promise.resolve(video.play())
+  } catch {
+    return Promise.resolve()
+  }
 }
 
 interface SurfaceCallbacks {
@@ -84,6 +95,10 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
     ref,
   ) {
     const videoRef = useRef<HTMLVideoElement>(null)
+    // `fallback` drives the render (AVPlay plane vs HTML5 `<video>`); the ref
+    // mirrors it for the stable imperative handle, which cannot observe state.
+    const [fallback, setFallback] = useState(false)
+    const fallbackRef = useRef(false)
 
     const callbacksRef = useRef<SurfaceCallbacks>({})
     useEffect(() => {
@@ -104,12 +119,61 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
       if (!player || !outlet) return
 
       let disposed = false
+      let prepareTimeout: number | undefined
+      const clearPrepareTimeout = () => {
+        if (prepareTimeout !== undefined) {
+          window.clearTimeout(prepareTimeout)
+          prepareTimeout = undefined
+        }
+      }
+
+      // Every new source (re)attempts the native engine first; only a runtime
+      // failure falls through to the HTML5 `<video>` plane below.
+      fallbackRef.current = false
+      setFallback(false)
       outlet.dataset.active = "true"
 
-      const fail = (stage: string, error: unknown) => {
+      /** Tear AVPlay down and surface the failure to the OSD. */
+      const showError = (stage: string, error: unknown) => {
         if (disposed) return
         console.error(`[avplay] ${stage} failed`, error)
+        reportClientError("avplay", `${stage}: ${String(error)}`)
         callbacksRef.current.onError?.(`Playback failed (${stage})`)
+      }
+
+      /**
+       * Runtime decode/prepare failure. The first failure tears AVPlay down and
+       * retries through the HTML5 `<video>` element; only once that path is
+       * active does the failure reach the OSD.
+       */
+      const fail = (stage: string, error: unknown) => {
+        if (disposed) return
+        if (fallbackRef.current) {
+          showError(stage, error)
+          return
+        }
+        console.error(`[avplay] ${stage} failed; falling back to HTML5 video`, error)
+        reportClientError("avplay", `${stage} -> html5 fallback: ${String(error)}`)
+        clearPrepareTimeout()
+        try {
+          player.setListener({})
+        } catch {
+          // ignore
+        }
+        try {
+          player.stop()
+        } catch {
+          // ignore
+        }
+        try {
+          player.close()
+        } catch {
+          // ignore
+        }
+        outlet.dataset.active = "false"
+        callbacksRef.current.onBufferingChange?.(false)
+        fallbackRef.current = true
+        setFallback(true)
       }
 
       const startPlayback = () => {
@@ -158,6 +222,15 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
         if (typeof player.setDisplayMethod === "function") {
           player.setDisplayMethod("PLAYER_DISPLAY_MODE_LETTER_BOX")
         }
+        // Bound AVPlay's own buffering wait so a slow/uncached torrent can never
+        // leave the spinner running forever.
+        if (typeof player.setTimeoutForBuffering === "function") {
+          try {
+            player.setTimeoutForBuffering(AVPLAY_BUFFER_TIMEOUT_MS)
+          } catch {
+            // ignore
+          }
+        }
 
         // Listeners must be attached before prepare so no lifecycle event is lost.
         player.setListener({
@@ -179,10 +252,14 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
             callbacksRef.current.onPlayStateChange?.(false)
             callbacksRef.current.onEnded?.()
           },
-          onerror: (errorType) => fail("native", errorType),
+          onerror: (errorType) => {
+            clearPrepareTimeout()
+            fail("native", errorType)
+          },
         })
 
         const onPrepared = () => {
+          clearPrepareTimeout()
           if (disposed) return
           let durationMs = 0
           try {
@@ -201,7 +278,16 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
         }
 
         if (typeof player.prepareAsync === "function") {
-          player.prepareAsync(onPrepared, (error) => fail("prepare", error))
+          // Guard the async handshake: if neither callback ever fires, fail over
+          // instead of hanging on the spinner indefinitely.
+          prepareTimeout = window.setTimeout(
+            () => fail("prepare-timeout", `no response in ${PREPARE_TIMEOUT_MS}ms`),
+            PREPARE_TIMEOUT_MS,
+          )
+          player.prepareAsync(onPrepared, (error) => {
+            clearPrepareTimeout()
+            fail("prepare", error)
+          })
         } else {
           player.prepare()
           onPrepared()
@@ -212,6 +298,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
 
       return () => {
         disposed = true
+        clearPrepareTimeout()
         try {
           player.setListener({})
         } catch {
@@ -232,12 +319,19 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
       }
     }, [src, startPosition])
 
+    // The AVPlay singleton is authoritative only until we fall back; after that
+    // every transport command must target the HTML5 `<video>` element instead.
+    const nativePlayer = useCallback(
+      () => (IS_TIZEN && !fallbackRef.current ? avplay() : undefined),
+      [],
+    )
+
     // --- Imperative handle (engine-agnostic) ------------------------------
     useImperativeHandle(
       ref,
       () => ({
         play: () => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               player.play()
@@ -247,11 +341,11 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
             return Promise.resolve()
           }
           const video = videoRef.current
-          if (video) return video.play().catch(() => undefined)
+          if (video) return safePlay(video)
           return Promise.resolve()
         },
         pause: () => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               player.pause()
@@ -264,7 +358,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
         },
         seek: (seconds) => {
           const clamped = Math.max(0, seconds)
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               player.seekTo(Math.round(clamped * 1000))
@@ -276,7 +370,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           if (videoRef.current) videoRef.current.currentTime = clamped
         },
         seekBy: (deltaSeconds) => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               const offsetMs = Math.abs(Math.round(deltaSeconds * 1000))
@@ -298,7 +392,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           }
         },
         setSource: (url) => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               player.open(toAbsoluteUrl(url))
@@ -315,7 +409,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           }
         },
         getCurrentTime: () => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               return player.getCurrentTime() / 1000
@@ -326,7 +420,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           return videoRef.current?.currentTime ?? 0
         },
         getDuration: () => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               return player.getDuration() / 1000
@@ -337,7 +431,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           return videoRef.current?.duration ?? 0
         },
         getState: () => {
-          const player = avplay()
+          const player = nativePlayer()
           if (player) {
             try {
               return mapTizenState(player, player.getState())
@@ -350,7 +444,7 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           return video.paused ? "paused" : "playing"
         },
         getAudioTracks: () => {
-          const player = avplay()
+          const player = nativePlayer()
           if (!player) return []
           try {
             // `getTotalTrackInfo` is only legal in READY/PLAYING/PAUSED; calling
@@ -363,21 +457,41 @@ export const MediaSurface = forwardRef<MediaSurfaceHandle, MediaSurfaceProps>(
           }
         },
         setAudioTrack: (index) => {
-          const player = avplay()
+          const player = nativePlayer()
           if (!player) return
           try {
+            // `setSelectTrack` is legal only in READY/PLAYING/PAUSED (READY for
+            // Smooth Streaming); calling it from IDLE/NONE throws or silently
+            // does nothing. Gate on the current state so a switch attempted too
+            // early is reported instead of swallowed.
+            const state = mapTizenState(player, player.getState())
+            if (state !== "ready" && state !== "playing" && state !== "paused") {
+              reportClientError("avplay-audio", `setSelectTrack(${index}) ignored in state ${state}`)
+              return
+            }
             player.setSelectTrack("AUDIO", index)
-          } catch {
-            // ignore
+            // Confirm the switch actually took, so a silent no-op surfaces in the
+            // backend log rather than reading as "multi audio not working".
+            const current = readAudioTracks(player.getTotalTrackInfo()).find(
+              (track) => track.index === index,
+            )
+            reportClientError(
+              "avplay-audio",
+              `select ${index} on state ${state}` +
+                (current ? ` (${current.label}${current.codec ? ` / ${current.codec}` : ""})` : ""),
+            )
+          } catch (error) {
+            reportClientError("avplay-audio", `setSelectTrack(${index}) failed: ${String(error)}`)
           }
         },
       }),
-      [],
+      [nativePlayer],
     )
 
-    if (IS_TIZEN) {
+    if (IS_TIZEN && !fallback) {
       // The actual `<object>` is the app-lifetime `AvPlayOutlet`; this component
-      // only drives the global AVPlay API.
+      // only drives the global AVPlay API — unless AVPlay failed to decode the
+      // source, in which case the HTML5 `<video>` plane below takes over.
       return null
     }
 
@@ -415,39 +529,4 @@ function mapTizenState(player: WebApisAvPlay, state: string): PlayerPlaybackStat
   if (state === player.PLAYER_STATE_READY || state === "PLAYER_STATE_READY") return "ready"
   if (state === player.PLAYER_STATE_IDLE || state === "PLAYER_STATE_IDLE") return "idle"
   return "none"
-}
-
-/**
- * Map native `getTotalTrackInfo()` entries onto the OSD's audio track model.
- *
- * AVPlay reports `extra_info` as a JSON **string** (e.g.
- * `{"language":"eng"}`), so it must be parsed — reading `extra_info.language`
- * directly yields `undefined`. When parsing fails or no language is present the
- * track is labelled by its index so it stays selectable.
- */
-function readAudioTracks(infos: AvPlayTrackInfo[]): AudioTrack[] {
-  return infos
-    .filter((info) => info.type === "AUDIO")
-    .map((info) => {
-      const language = extractLanguage(info)
-      return {
-        index: info.index,
-        language,
-        label: language ?? `Track ${info.index + 1}`,
-      }
-    })
-}
-
-function extractLanguage(info: AvPlayTrackInfo): string | null {
-  if (typeof info.extra_info === "string" && info.extra_info.trim()) {
-    try {
-      const parsed = JSON.parse(info.extra_info) as { language?: unknown; lang?: unknown }
-      const raw = parsed.language ?? parsed.lang
-      if (typeof raw === "string" && raw.trim()) return raw.trim()
-    } catch {
-      // Not valid JSON — fall through to the plain `language` field.
-    }
-  }
-  if (typeof info.language === "string" && info.language.trim()) return info.language.trim()
-  return null
 }

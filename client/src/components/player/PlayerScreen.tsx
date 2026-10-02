@@ -4,16 +4,18 @@ import {
   fetchStreamCandidates,
   saveCatalogProgress,
   savePlaybackProgress,
-  simklScrobble,
+  trackingScrobble,
   type CandidatesInput,
   type Playable,
 } from "@/lib/api"
 import { rankStreams, type RawStream } from "@/lib/streamScore"
 import { formatDuration } from "@/lib/theme"
-import { MediaSurface, type AudioTrack, type MediaSurfaceHandle } from "./MediaSurface"
+import { MediaSurface, type MediaSurfaceHandle } from "./MediaSurface"
+import type { AudioTrack } from "./audioTracks"
 import { AudioTracksPanel } from "./AudioTracksPanel"
 import { PlayerInfoOverlay } from "./PlayerInfoOverlay"
 import { StreamPicker } from "./StreamPicker"
+import { ExitDialog } from "@/components/ExitDialog"
 import {
   pickableFromCandidate,
   pickableFromScored,
@@ -37,6 +39,13 @@ const SEEK_STEP_SECONDS = 15
 const MEDIA_SEEK_STEP_SECONDS = 10
 const PROGRESS_SAVE_INTERVAL = 5000
 const UI_UPDATE_INTERVAL = 250
+/**
+ * If the stream stays buffering without the playhead advancing for this long,
+ * surface the error/retry surface instead of spinning forever (slow/uncached
+ * torrent). AVPlay has its own buffering timeout; this also covers the HTML5
+ * fallback and a stalled `onbufferingstart`.
+ */
+const BUFFER_STALL_MS = 45_000
 
 /**
  * Best-effort fullscreen toggle for the remote's blue key (Harbor's `f`
@@ -94,7 +103,19 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const [audioPanelOpen, setAudioPanelOpen] = useState(false)
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([])
   const [activeAudioIndex, setActiveAudioIndex] = useState<number | null>(null)
+  // Optimistic until the stream proves otherwise; drives whether the Audio OSD
+  // button is focusable (a video-only stream has no tracks to pick).
+  const [hasAudioTracks, setHasAudioTracks] = useState(true)
   const [infoOpen, setInfoOpen] = useState(false)
+  // Back exits through the OSD buttons now, so leaving needs an explicit
+  // confirmation: it is the only way to tell a "close the panel" back from a
+  // "leave playback" back.
+  const [leaveConfirm, setLeaveConfirm] = useState(false)
+  const leavePendingRef = useRef(false)
+
+  // Guards the one-shot audio-track probe so `getTotalTrackInfo` is queried
+  // once per source rather than on every time update.
+  const audioProbedRef = useRef(false)
 
   // Stream switching: the active source URL drives `MediaSurface`, and the
   // picker surfaces every ranked candidate the backend returned.
@@ -116,6 +137,15 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const showOsd = useCallback(() => {
     setOsdVisible(true)
     setActivity((value) => value + 1)
+  }, [])
+
+  /**
+   * Record a seek target immediately. The next `oncurrentplaytime` callback is
+   * up to a second away, so without this a save fired right after a seek (pause
+   * or exit) would persist the pre-seek position.
+   */
+  const rememberPosition = useCallback((seconds: number) => {
+    lastPositionRef.current = Math.max(0, Math.round(seconds * 1000))
   }, [])
 
   const openAudioPanel = useCallback(() => {
@@ -224,8 +254,36 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     void setFocus("player-info-button")
   }, [])
 
-  // Back closes an open overlay before leaving playback.
+  // Leaving playback is explicit: the OSD **Back** button and the remote's
+  // **Stop** key both route here. A confirmed leave saves progress, stops the
+  // stream, and hands control back to the room.
+  const requestLeave = useCallback(() => {
+    if (leavePendingRef.current) return
+    leavePendingRef.current = true
+    setLeaveConfirm(true)
+    showOsd()
+  }, [showOsd])
+
+  const cancelLeave = useCallback(() => {
+    leavePendingRef.current = false
+    setLeaveConfirm(false)
+    void setFocus("player-back")
+  }, [])
+
+  const confirmLeave = useCallback(() => {
+    leavePendingRef.current = false
+    setLeaveConfirm(false)
+    onBack()
+  }, [onBack])
+
+  // Back closes the innermost open overlay, otherwise it is a no-op: leaving the
+  // stream requires the explicit Back button / Stop key + confirmation, so a
+  // stray back press never drops the viewer out of playback.
   useBackKey(() => {
+    if (leaveConfirm) {
+      cancelLeave()
+      return
+    }
     if (audioPanelOpen) {
       closeAudioPanel()
       return
@@ -238,7 +296,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       closeInfo()
       return
     }
-    onBack()
+    showOsd()
   })
 
   // Hardware INFO key toggles the stream-diagnostics overlay.
@@ -277,7 +335,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     [media.media_id, media.catalog],
   )
 
-  // Fire-and-forget Simkl scrobble, only for catalog items (which carry an IMDb
+  // Fire-and-forget tracker scrobble, only for catalog items (which carry an IMDb
   // id). Library items have no IMDb id yet, so they are skipped.
   const scrobble = useCallback(
     (action: "start" | "pause" | "stop", completed = false) => {
@@ -285,7 +343,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       if (!target) return
       const position = Math.max(0, Math.round(lastPositionRef.current))
       const durationMs = Math.round(lastDurationRef.current)
-      void simklScrobble({
+      void trackingScrobble({
         action,
         imdb_id: target.imdb_id,
         media_type: target.media_type,
@@ -313,6 +371,29 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     }
   }, [persist, scrobble])
 
+  // Watchdog: a stream that buffers without the playhead advancing must surface
+  // the error/retry surface rather than spin forever (slow/uncached torrent).
+  const lastAdvanceRef = useRef(0)
+  useEffect(() => {
+    lastAdvanceRef.current = performance.now()
+  }, [time])
+  useEffect(() => {
+    if (!buffering || error || !playing) return
+    lastAdvanceRef.current = performance.now()
+    const id = window.setInterval(() => {
+      if (performance.now() - lastAdvanceRef.current > BUFFER_STALL_MS) {
+        setBuffering(false)
+        setError("Playback stalled")
+      }
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [buffering, error, playing])
+
+  // Re-probe audio availability whenever the source changes.
+  useEffect(() => {
+    audioProbedRef.current = false
+  }, [source])
+
   // Scrobble the playback start once per source.
   useEffect(() => {
     if (media.catalog) scrobble("start", false)
@@ -331,6 +412,9 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     if (playing) {
       surface.pause()
       setPlaying(false)
+      // Persist immediately on pause so exiting right after pausing does not
+      // lose the seconds since the last throttled save.
+      persist(false)
       scrobble("pause", false)
     } else {
       void surface.play()
@@ -338,22 +422,26 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       scrobble("start", false)
     }
     showOsd()
-  }, [playing, showOsd, scrobble])
+  }, [playing, persist, showOsd, scrobble])
 
   const seekBy = useCallback(
     (delta: number) => {
-      surfaceRef.current?.seekBy(delta)
+      const surface = surfaceRef.current
+      if (surface) {
+        rememberPosition(surface.getCurrentTime() + delta)
+        surface.seekBy(delta)
+      }
       showOsd()
     },
-    [showOsd],
+    [rememberPosition, showOsd],
   )
 
   // Hardware media/colour keys. Actions mirror Harbor's hotkey defaults, mapped
-  // onto the Tizen remote's dedicated keys: play-pause, stop → exit, seek ±10s,
-  // and colour shortcuts for the stream switcher / tracks / stats (info) panels.
+  // onto the Tizen remote's dedicated keys: play-pause, stop → leave playback,
+  // seek ±10s, and colour shortcuts for the stream switcher / tracks / stats.
   useMediaKeys({
     playPause: togglePlay,
-    stop: onBack,
+    stop: requestLeave,
     rewind: () => seekBy(-MEDIA_SEEK_STEP_SECONDS),
     fastForward: () => seekBy(MEDIA_SEEK_STEP_SECONDS),
     red: openStreams,
@@ -374,6 +462,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
         case "pause":
           surfaceRef.current?.pause()
           setPlaying(false)
+          persist(false)
           showOsd()
           return true
         case "toggle":
@@ -381,13 +470,14 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           return true
         case "seek":
           surfaceRef.current?.seek(command.positionSec)
+          rememberPosition(command.positionSec)
           showOsd()
           return true
         default:
           return false
       }
     })
-  }, [showOsd, togglePlay])
+  }, [persist, rememberPosition, showOsd, togglePlay])
 
   // Publish now-playing state so the phone shows title and progress.
   useEffect(() => {
@@ -408,6 +498,13 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
   const handleTimeUpdate = useCallback((next: number, total: number) => {
     lastPositionRef.current = next * 1000
     if (total > 0) lastDurationRef.current = total * 1000
+    // The playhead has moved, so track info is now queryable: learn once whether
+    // this stream exposes audio, so the OSD can disable an otherwise dead
+    // Audio button.
+    if (!audioProbedRef.current && next > 0) {
+      audioProbedRef.current = true
+      setHasAudioTracks((surfaceRef.current?.getAudioTracks() ?? []).length > 0)
+    }
     const now = performance.now()
     if (now - uiTickRef.current < UI_UPDATE_INTERVAL) return
     uiTickRef.current = now
@@ -436,14 +533,15 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
     setAttempt((value) => value + 1)
   }, [])
 
-  // Route initial / post-error focus.
+  // Route initial / post-error focus to the primary transport control (Harbor's
+  // Play/Pause autofocus) so the D-pad has a sensible default access point.
   useEffect(() => {
-    void setFocus(error ? "player-retry" : "player-seek")
+    void setFocus(error ? "player-retry" : "player-playpause")
   }, [error, attempt])
 
-  // Two nav rows: the scrub bar (Left/Right seek) on top, the button row
-  // (Back / Play-Pause / Streams / Info / Audio) below. Up/Down connect them, so
-  // every control stays reachable while the scrub owns Left/Right for seeking.
+  // Three nav rows: scrub (Left/Right seek) on top, the transport row
+  // (Rewind / Play-Pause / Forward), then the rail (Back / Streams / Audio /
+  // Info). Up/Down walk the rows so every control stays reachable.
   useScopeLayout(
     "root",
     error
@@ -452,13 +550,8 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           mode: "grid",
           rows: [
             ["player-seek"],
-            [
-              "player-back",
-              "player-playpause",
-              "player-streams",
-              "player-info-button",
-              "player-audio",
-            ],
+            ["player-rewind", "player-playpause", "player-forward"],
+            ["player-back", "player-streams", "player-audio", "player-info-button"],
           ],
         },
   )
@@ -484,7 +577,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       )}
 
       {error ? (
-        <PlayerError message={error} onRetry={retry} onBack={onBack} />
+        <PlayerError message={error} onRetry={retry} onBack={requestLeave} />
       ) : (
         <PlayerOsd
           title={media.title}
@@ -492,13 +585,14 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
           time={time}
           duration={duration}
           visible={osdVisible}
+          hasAudioTracks={hasAudioTracks}
           onTogglePlay={togglePlay}
           onSeekBy={seekBy}
           onShowOsd={showOsd}
           onOpenStreams={openStreams}
           onOpenAudio={openAudioPanel}
           onOpenInfo={openInfo}
-          onBack={onBack}
+          onBack={requestLeave}
         />
       )}
 
@@ -522,6 +616,17 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       )}
 
       {infoOpen && <PlayerInfoOverlay media={media} onClose={closeInfo} />}
+
+      {leaveConfirm && (
+        <ExitDialog
+          title="Leave this stream?"
+          message="Your playback progress is saved automatically."
+          confirmLabel="Leave"
+          cancelLabel="Keep watching"
+          onCancel={cancelLeave}
+          onConfirm={confirmLeave}
+        />
+      )}
     </div>
   )
 }
@@ -532,6 +637,7 @@ interface PlayerOsdProps {
   time: number
   duration: number
   visible: boolean
+  hasAudioTracks: boolean
   onTogglePlay: () => void
   onSeekBy: (delta: number) => void
   onShowOsd: () => void
@@ -545,6 +651,11 @@ interface PlayerOsdProps {
  * On-screen controls. Rendered only while playback is healthy so its
  * `useFocusable` hooks always attach to a live DOM node on mount (the core
  * warns loudly when a focusable is registered without one).
+ *
+ * Layout mirrors the Harbor big-picture player: a transport row whose primary
+ * control is Play/Pause (autofocus), flanked by ±10s seek, above a rail of
+ * chips (Back / Streams / Audio / Info). Play/Pause is the default access point
+ * the D-pad lands on when the OSD appears.
  */
 function PlayerOsd({
   title,
@@ -552,6 +663,7 @@ function PlayerOsd({
   time,
   duration,
   visible,
+  hasAudioTracks,
   onTogglePlay,
   onSeekBy,
   onShowOsd,
@@ -577,13 +689,25 @@ function PlayerOsd({
 
   const { ref: seekRef, focused: seekFocused } = useFocusable({
     focusKey: "player-seek",
-    onEnterPress: () => onTogglePlay(),
     ...seekControls,
   })
 
+  // Play/Pause is the primary: it autofocuses whenever the OSD appears.
   const { ref: playPauseRef, focused: playPauseFocused } = useFocusable({
     focusKey: "player-playpause",
     onEnterPress: () => onTogglePlay(),
+    onFocus: onShowOsd,
+  })
+
+  const { ref: rewindRef, focused: rewindFocused } = useFocusable({
+    focusKey: "player-rewind",
+    onEnterPress: () => onSeekBy(-MEDIA_SEEK_STEP_SECONDS),
+    onFocus: onShowOsd,
+  })
+
+  const { ref: forwardRef, focused: forwardFocused } = useFocusable({
+    focusKey: "player-forward",
+    onEnterPress: () => onSeekBy(MEDIA_SEEK_STEP_SECONDS),
     onFocus: onShowOsd,
   })
 
@@ -609,16 +733,21 @@ function PlayerOsd({
     focusKey: "player-audio",
     onEnterPress: () => onOpenAudio(),
     onFocus: onShowOsd,
+    // A stream with no audio tracks has nothing to pick; keep the button out of
+    // the D-pad order so it is not a dead end.
+    focusable: hasAudioTracks,
   })
 
   const progressRatio = duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0
   const elapsed = formatDuration(time * 1000)
   const remaining =
-    duration > 0 ? `-${formatDuration(Math.max(0, (duration - time) * 1000))}` : formatDuration(duration * 1000)
+    duration > 0
+      ? `-${formatDuration(Math.max(0, (duration - time) * 1000))}`
+      : formatDuration(duration * 1000)
 
   return (
     <div className={`player__osd${visible ? " player__osd--visible" : ""}`}>
-      <div className="player__osd-top">
+      <div className="player__identity">
         <span className="player__title">{title}</span>
         <span className="player__time">
           {elapsed} / {formatDuration(duration * 1000)}
@@ -650,55 +779,84 @@ function PlayerOsd({
           <span className="player__time player__time--remaining">{remaining}</span>
         </div>
 
-        <div className="player__buttons">
+        <div className="player__transport">
           <button
-            ref={backRef}
+            ref={rewindRef}
             type="button"
-            data-focused={backFocused}
-            className="player__btn tv-focusable"
-            onClick={onBack}
+            data-focused={rewindFocused}
+            className="player__round tv-focusable"
+            aria-label={`Back ${MEDIA_SEEK_STEP_SECONDS} seconds`}
+            onClick={() => onSeekBy(-MEDIA_SEEK_STEP_SECONDS)}
           >
-            Back
+            <span aria-hidden="true">⏪</span>
+            <span className="player__round-step">{MEDIA_SEEK_STEP_SECONDS}</span>
           </button>
 
           <button
             ref={playPauseRef}
             type="button"
             data-focused={playPauseFocused}
-            className="player__btn tv-focusable"
+            className="player__round player__round--primary tv-focusable"
+            aria-label={playing ? "Pause" : "Play"}
             onClick={onTogglePlay}
           >
-            {playing ? "Pause" : "Play"}
+            <span aria-hidden="true">{playing ? "⏸" : "▶"}</span>
+          </button>
+
+          <button
+            ref={forwardRef}
+            type="button"
+            data-focused={forwardFocused}
+            className="player__round tv-focusable"
+            aria-label={`Forward ${MEDIA_SEEK_STEP_SECONDS} seconds`}
+            onClick={() => onSeekBy(MEDIA_SEEK_STEP_SECONDS)}
+          >
+            <span aria-hidden="true">⏩</span>
+            <span className="player__round-step">{MEDIA_SEEK_STEP_SECONDS}</span>
+          </button>
+        </div>
+
+        <div className="player__rail">
+          <button
+            ref={backRef}
+            type="button"
+            data-focused={backFocused}
+            className="player__chip tv-focusable"
+            onClick={onBack}
+          >
+            <span aria-hidden="true">←</span> Back
           </button>
 
           <button
             ref={streamsRef}
             type="button"
             data-focused={streamsFocused}
-            className="player__btn tv-focusable"
+            className="player__chip tv-focusable"
             onClick={onOpenStreams}
           >
             Streams
           </button>
 
           <button
-            ref={infoRef}
-            type="button"
-            data-focused={infoFocused}
-            className="player__btn tv-focusable"
-            onClick={onOpenInfo}
-          >
-            Info
-          </button>
-
-          <button
             ref={audioRef}
             type="button"
             data-focused={audioFocused}
-            className="player__btn tv-focusable"
-            onClick={onOpenAudio}
+            data-disabled={!hasAudioTracks}
+            className="player__chip tv-focusable"
+            aria-disabled={!hasAudioTracks}
+            onClick={() => hasAudioTracks && onOpenAudio()}
           >
             Audio
+          </button>
+
+          <button
+            ref={infoRef}
+            type="button"
+            data-focused={infoFocused}
+            className="player__chip tv-focusable"
+            onClick={onOpenInfo}
+          >
+            Info
           </button>
         </div>
       </div>

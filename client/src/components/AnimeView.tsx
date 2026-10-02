@@ -4,6 +4,7 @@ import { Hero } from "./Hero"
 import { Shelf } from "./Shelf"
 import { SkeletonShelf } from "./SkeletonShelf"
 import { OfflineState } from "./OfflineState"
+import { MediaCardMenu, type CardMenuAction } from "./MediaCardMenu"
 import { RoomNav } from "./shell/RoomNav"
 import { catalogFocusKey } from "@/lib/keys"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
@@ -13,6 +14,9 @@ import {
   fetchLibrary,
   fetchMediaDetail,
   playableFromDetail,
+  saveCatalogFavorite,
+  saveMediaFavorite,
+  saveMediaWatched,
   type AnimeItem,
   type CatalogItem,
   type MediaSummary,
@@ -86,6 +90,8 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
           poster_url: item.poster_url,
           backdrop_url: item.backdrop_url,
           description: null,
+          watched: item.watched,
+          favorite: item.favorite,
         }
       })
       localById.current = byId
@@ -158,6 +164,107 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
     [onPlay],
   )
 
+  const [menu, setMenu] = useState<{ item: CatalogItem; actions: CardMenuAction[] } | null>(null)
+  const menuFocusRef = useRef<string | null>(null)
+  const closeMenu = useCallback(() => {
+    const key = menuFocusRef.current
+    setMenu(null)
+    if (key) void setFocus(key)
+  }, [])
+
+  const buildActions = useCallback(
+    (item: CatalogItem): CardMenuAction[] => {
+      // Local library anime: play + watched/favorite via the media endpoints.
+      if (item.imdb_id.startsWith("lib-")) {
+        const summary = localById.current.get(item.imdb_id)
+        if (!summary) return []
+        const watched = item.watched ?? summary.watched ?? false
+        const favorite = item.favorite ?? summary.favorite ?? false
+        const patch = (change: Partial<CatalogItem>) => {
+          setLocalItems((current) =>
+            current.map((entry) =>
+              entry.imdb_id === item.imdb_id ? { ...entry, ...change } : entry,
+            ),
+          )
+          localById.current.set(item.imdb_id, {
+            ...summary,
+            ...(change.watched != null ? { watched: change.watched } : {}),
+            ...(change.favorite != null ? { favorite: change.favorite } : {}),
+          })
+        }
+        return [
+          { id: "play", label: "Play", onSelect: () => void playLocal(item) },
+          {
+            id: "watched",
+            label: watched ? "Mark as unwatched" : "Mark as watched",
+            onSelect: () => {
+              const next = !watched
+              patch({ watched: next })
+              void saveMediaWatched(summary.id, next)
+            },
+          },
+          {
+            id: "favorite",
+            label: favorite ? "Unfavorite" : "Favorite",
+            onSelect: () => {
+              const next = !favorite
+              patch({ favorite: next })
+              void saveMediaFavorite(summary.id, next)
+            },
+          },
+        ]
+      }
+
+      // Jikan anime (`mal-<id>`): open the detail and toggle a local favorite.
+      const anime = animeByKey.current.get(item.imdb_id)
+      const favorite = item.favorite ?? false
+      return [
+        {
+          id: "details",
+          label: "Details",
+          onSelect: () => {
+            if (anime) onOpenAnime(anime)
+          },
+        },
+        {
+          id: "favorite",
+          label: favorite ? "Unfavorite" : "Favorite",
+          onSelect: () => {
+            const next = !favorite
+            setJikanShelves((current) =>
+              current.map((shelf) => ({
+                ...shelf,
+                items: shelf.items.map((entry) =>
+                  entry.imdb_id === item.imdb_id ? { ...entry, favorite: next } : entry,
+                ),
+              })),
+            )
+            void saveCatalogFavorite(
+              {
+                imdb_id: item.imdb_id,
+                media_type: "series",
+                title: item.name,
+                poster_url: item.poster_url,
+                backdrop_url: item.backdrop_url,
+                year: item.year,
+              },
+              next,
+            )
+          },
+        },
+      ]
+    },
+    [onOpenAnime, playLocal],
+  )
+
+  const openMenu = useCallback(
+    (item: CatalogItem, focusKey: string) => {
+      menuFocusRef.current = focusKey
+      setMenu({ item, actions: buildActions(item) })
+    },
+    [buildActions],
+  )
+
   const isEmpty = jikanShelves.length === 0 && localItems.length === 0
 
   return (
@@ -187,6 +294,7 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
                   rowId={shelf.id}
                   onFocusItem={setHero}
                   onSelect={openAnime}
+                  onLongPress={(item) => openMenu(item, catalogFocusKey(item, shelf.id))}
                 />
               ))}
               {localItems.length > 0 && (
@@ -196,6 +304,7 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
                   rowId="local"
                   onFocusItem={setHero}
                   onSelect={(item) => void playLocal(item)}
+                  onLongPress={(item) => openMenu(item, catalogFocusKey(item, "local"))}
                 />
               )}
               {isEmpty && (
@@ -229,6 +338,16 @@ export function AnimeView({ onPlay, onOpenAnime, onNavigate }: AnimeViewProps) {
             Back
           </button>
         </div>
+      )}
+
+      {menu && (
+        <MediaCardMenu
+          title={menu.item.name}
+          subtitle={menu.item.media_type === "series" ? "Series" : "Movie"}
+          posterUrl={menu.item.poster_url}
+          actions={menu.actions}
+          onClose={closeMenu}
+        />
       )}
     </div>
   )

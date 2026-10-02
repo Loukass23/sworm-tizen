@@ -13,7 +13,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     fetchCatalog: vi.fn(),
     fetchCatalogContinue: vi.fn(),
     fetchCatalogDetail: vi.fn(),
-    fetchSimklWatchlist: vi.fn(),
+    fetchTrackingWatchlist: vi.fn(),
     resolveCatalogStream: vi.fn(),
   }
 })
@@ -27,7 +27,7 @@ import {
   fetchCatalogContinue,
   fetchCatalogDetail,
   fetchCatalogs,
-  fetchSimklWatchlist,
+  fetchTrackingWatchlist,
   resolveCatalogStream,
 } from "@/lib/api"
 
@@ -56,7 +56,7 @@ describe("App catalog routing", () => {
       cast: ["Keanu Reeves"],
       runtime: "136 min",
     })
-    vi.mocked(fetchSimklWatchlist).mockResolvedValue([])
+    vi.mocked(fetchTrackingWatchlist).mockResolvedValue([])
     vi.mocked(resolveCatalogStream).mockResolvedValue({
       stream_url: "https://cdn/stream.mp4",
       stream: null,
@@ -68,11 +68,13 @@ describe("App catalog routing", () => {
     render(<App />)
 
     // Wait for the catalog to render, then select the movie card via the D-pad.
+    // Cards dispatch their select on keyup (a held key opens the action menu).
     await screen.findAllByText("The Matrix")
     act(() => {
       setFocus("card-movie/top:tt0133093")
     })
     fireEvent.keyDown(window, { key: "Enter" })
+    fireEvent.keyUp(window, { key: "Enter" })
 
     expect(await screen.findByRole("button", { name: "Play" })).toBeInTheDocument()
     expect(screen.getByText("★ 8.8")).toBeInTheDocument()

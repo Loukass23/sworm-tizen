@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   getCurrentFocusKey,
   setFocus,
@@ -10,6 +10,7 @@ import { Shelf } from "./Shelf"
 import { SkeletonShelf } from "./SkeletonShelf"
 import { OfflineState } from "./OfflineState"
 import { ExitDialog } from "./ExitDialog"
+import { MediaCardMenu, type CardMenuAction } from "./MediaCardMenu"
 import { RoomNav } from "./shell/RoomNav"
 import { catalogFocusKey } from "@/lib/keys"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
@@ -34,6 +35,8 @@ interface CatalogRoomProps {
   restoreKey: string | null
   onHeroChange: (item: CatalogItem) => void
   onSelect: (item: CatalogItem) => void
+  /** Builds the long-press action menu for a card; omit to disable long-press. */
+  cardActions?: (item: CatalogItem) => CardMenuAction[]
   onRetry: () => void
   onNavigate: (room: RoomId) => void
 }
@@ -55,10 +58,27 @@ export function CatalogRoom({
   restoreKey,
   onHeroChange,
   onSelect,
+  cardActions,
   onRetry,
   onNavigate,
 }: CatalogRoomProps) {
   const [showExit, setShowExit] = useState(false)
+
+  // Long-press action menu state. The originating focus key is remembered so
+  // closing the menu returns focus to the card that opened it.
+  const [menuItem, setMenuItem] = useState<CatalogItem | null>(null)
+  const menuFocusRef = useRef<string | null>(null)
+
+  const openMenu = useCallback((item: CatalogItem, focusKey: string) => {
+    menuFocusRef.current = focusKey
+    setMenuItem(item)
+  }, [])
+
+  const closeMenu = useCallback(() => {
+    const key = menuFocusRef.current
+    setMenuItem(null)
+    if (key) void setFocus(key)
+  }, [])
 
   const visibleShelves = shelves.filter((shelf) => shelf.items.length > 0)
   const isEmpty = visibleShelves.length === 0 && continueWatching.length === 0
@@ -183,6 +203,11 @@ export function CatalogRoom({
                   initialFocusedKey={restoreScoped}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}
+                  onLongPress={
+                    cardActions
+                      ? (item) => openMenu(item, catalogFocusKey(item))
+                      : undefined
+                  }
                 />
               )}
               {visibleShelves.map((shelf) => (
@@ -194,6 +219,11 @@ export function CatalogRoom({
                   initialFocusedKey={restoreScoped}
                   onFocusItem={onHeroChange}
                   onSelect={onSelect}
+                  onLongPress={
+                    cardActions
+                      ? (item) => openMenu(item, catalogFocusKey(item, shelf.key))
+                      : undefined
+                  }
                 />
               ))}
               {isEmpty && (
@@ -209,6 +239,15 @@ export function CatalogRoom({
         </div>
       </div>
       {showExit && <ExitDialog onCancel={cancelExit} onConfirm={confirmExit} />}
+      {menuItem && cardActions && (
+        <MediaCardMenu
+          title={menuItem.name}
+          subtitle={menuItem.media_type === "series" ? "Series" : "Movie"}
+          posterUrl={menuItem.poster_url}
+          actions={cardActions(menuItem)}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   )
 }

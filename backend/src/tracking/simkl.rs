@@ -1,20 +1,21 @@
-//! Simkl (https://simkl.com) tracking integration.
-//!
-//! All Simkl HTTP and token storage live on the backend; the TV never sees the
-//! access token. Every call is best-effort: a failure is logged, never surfaced,
-//! and never blocks playback. Tracking is disabled when `SIMKL_CLIENT_ID` is
-//! unset or the user has not connected.
+//! Simkl (https://simkl.com) tracking provider.
 
-use rusqlite::OptionalExtension;
-use serde_json::{json, Value};
+use async_trait::async_trait;
+use serde_json::{json, Map, Value};
 
+use super::{
+    access_token, get_setting_in, set_setting_in, Scrobble, TrackingProvider, WatchItem,
+};
 use crate::db::Database;
 
 const SIMKL_API: &str = "https://api.simkl.com";
 
-const KEY_ACCESS_TOKEN: &str = "simkl_access_token";
-const KEY_USER_NAME: &str = "simkl_user_name";
-const KEY_PENDING_CODE: &str = "simkl_pending_code";
+fn key_user_name() -> &'static str {
+    "simkl_user_name"
+}
+fn key_pending_code() -> &'static str {
+    "simkl_pending_code"
+}
 
 /// The device-code payload handed to the UI after starting the PIN flow.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -42,7 +43,9 @@ impl Simkl {
         }
     }
 
+    /// Base URL override, kept for tests that exercise the HTTP surface.
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn with_base(http: reqwest::Client, client_id: Option<String>, base_url: &str) -> Self {
         Self {
             http,
@@ -51,18 +54,14 @@ impl Simkl {
         }
     }
 
-    pub fn configured(&self) -> bool {
-        self.client_id.is_some()
-    }
-
-    fn id(&self) -> Result<&str, String> {
+    fn key_id(&self) -> Result<&str, String> {
         self.client_id
             .as_deref()
             .ok_or_else(|| "simkl client id not configured".to_owned())
     }
 
     fn headers(&self, token: Option<&str>) -> Result<Vec<(&'static str, String)>, String> {
-        let mut headers = vec![("simkl-api-key", self.id()?.to_owned())];
+        let mut headers = vec![("simkl-api-key", self.key_id()?.to_owned())];
         if let Some(token) = token {
             headers.push(("Authorization", format!("Bearer {token}")));
         }
@@ -113,7 +112,7 @@ impl Simkl {
 
     /// Begin the OAuth device-code flow. Returns the code the user enters at
     /// `verification_url`, and stores the pending code for later polling.
-    pub async fn start_pin(&self, db: &Database) -> Result<PinStart, String> {
+    async fn start_pin(&self, db: &Database) -> Result<PinStart, String> {
         let body = self.get("/oauth/pin", None).await?;
         let user_code = body["user_code"]
             .as_str()
@@ -127,7 +126,7 @@ impl Simkl {
         let interval = body["interval"].as_u64().unwrap_or(5);
 
         let conn = db.lock().await;
-        set_setting_in(&conn, KEY_PENDING_CODE, &user_code)?;
+        set_setting_in(&conn, key_pending_code(), &user_code)?;
 
         Ok(PinStart {
             user_code,
@@ -139,10 +138,10 @@ impl Simkl {
 
     /// Poll the device-code endpoint once. Returns `Ok(Some(token))` once the
     /// user has authorized, `Ok(None)` while still pending.
-    pub async fn poll(&self, db: &Database) -> Result<Option<String>, String> {
+    async fn poll_pin(&self, db: &Database) -> Result<Option<String>, String> {
         let pending: Option<String> = {
             let conn = db.lock().await;
-            get_setting_in(&conn, KEY_PENDING_CODE)?
+            get_setting_in(&conn, key_pending_code())?
         };
         let Some(code) = pending else {
             return Err("no pending simkl code".to_owned());
@@ -157,9 +156,9 @@ impl Simkl {
                     .to_owned();
                 let user = self.whoami(&token).await.unwrap_or_default();
                 let conn = db.lock().await;
-                set_setting_in(&conn, KEY_ACCESS_TOKEN, &token)?;
+                set_setting_in(&conn, &simkl_token_key(), &token)?;
                 if !user.is_empty() {
-                    set_setting_in(&conn, KEY_USER_NAME, &user)?;
+                    set_setting_in(&conn, key_user_name(), &user)?;
                 }
                 Ok(Some(token))
             }
@@ -178,7 +177,7 @@ impl Simkl {
     }
 
     /// Send a scrobble (start / pause / stop). `progress` is 0–100.
-    pub async fn scrobble(
+    async fn send_scrobble(
         &self,
         token: &str,
         action: &str,
@@ -195,9 +194,131 @@ impl Simkl {
 
     /// Fetch the user's watchlist (movies + shows + anime), normalized to a flat
     /// list of `{ imdb_id, media_type, name, poster_url }`.
-    pub async fn watchlist(&self, token: &str) -> Result<Vec<Value>, String> {
+    async fn fetch_watchlist(&self, token: &str) -> Result<Vec<Value>, String> {
         let body = self.get("/sync/watchlist", Some(token)).await?;
         Ok(parse_watchlist(&body))
+    }
+
+    /// Add or remove an item from a Simkl list (`add-to-list` / `remove-from-list`).
+    async fn send_list(&self, token: &str, action: &str, item: &WatchItem) -> Result<(), String> {
+        let body = sync_body(item);
+        let _ = self.post(&format!("/sync/{action}"), token, body).await?;
+        Ok(())
+    }
+}
+
+/// The token key Simkl stores its access token under (`simkl_access_token`).
+fn simkl_token_key() -> String {
+    format!("{}_access_token", Simkl::ID)
+}
+
+impl Simkl {
+    const ID: &'static str = "simkl";
+}
+
+#[async_trait]
+impl TrackingProvider for Simkl {
+    fn id(&self) -> &'static str {
+        Self::ID
+    }
+
+    fn label(&self) -> String {
+        "Simkl".to_owned()
+    }
+
+    fn configured(&self) -> bool {
+        self.client_id.is_some()
+    }
+
+    async fn status(&self, db: &Database) -> Value {
+        let (token, user) = {
+            let conn = db.lock().await;
+            (
+                get_setting_in(&conn, &simkl_token_key()).unwrap_or(None),
+                get_setting_in(&conn, key_user_name()).unwrap_or(None),
+            )
+        };
+        json!({
+            "provider": self.id(),
+            "label": self.label(),
+            "configured": self.configured(),
+            "connected": token.is_some(),
+            "user": user,
+        })
+    }
+
+    async fn connect(&self, db: &Database) -> Result<Value, String> {
+        let pin = self.start_pin(db).await?;
+        Ok(json!(pin))
+    }
+
+    async fn poll(&self, db: &Database) -> Result<bool, String> {
+        Ok(self.poll_pin(db).await?.is_some())
+    }
+
+    async fn disconnect(&self, db: &Database) {
+        let conn = db.lock().await;
+        let _ = conn.execute(
+            "DELETE FROM provider_settings WHERE key IN (?1, ?2, ?3)",
+            [
+                simkl_token_key(),
+                key_user_name().to_owned(),
+                key_pending_code().to_owned(),
+            ],
+        );
+    }
+
+    async fn scrobble(&self, db: &Database, scrobble: &Scrobble) -> Result<(), String> {
+        let Some(token) = access_token(db, self.id()).await else {
+            return Err("simkl not connected".to_owned());
+        };
+        self.send_scrobble(
+            &token,
+            &scrobble.action,
+            &scrobble.imdb_id,
+            &scrobble.media_type,
+            scrobble.season,
+            scrobble.episode,
+            scrobble.progress,
+        )
+        .await
+    }
+
+    async fn watchlist(&self, db: &Database, _limit: usize) -> Result<Vec<Value>, String> {
+        let Some(token) = access_token(db, self.id()).await else {
+            return Ok(Vec::new());
+        };
+        self.fetch_watchlist(&token).await
+    }
+
+    async fn add_to_watchlist(&self, db: &Database, item: &WatchItem) -> Result<(), String> {
+        let Some(token) = access_token(db, self.id()).await else {
+            return Ok(());
+        };
+        self.send_list(&token, "add-to-list", item).await
+    }
+
+    async fn remove_from_watchlist(&self, db: &Database, item: &WatchItem) -> Result<(), String> {
+        let Some(token) = access_token(db, self.id()).await else {
+            return Ok(());
+        };
+        self.send_list(&token, "remove-from-list", item).await
+    }
+
+    async fn mark_watched(
+        &self,
+        db: &Database,
+        item: &WatchItem,
+        watched: bool,
+    ) -> Result<(), String> {
+        let Some(token) = access_token(db, self.id()).await else {
+            return Ok(());
+        };
+        let path = if watched { "history" } else { "history/remove" };
+        let _ = self
+            .post(&format!("/sync/{path}"), &token, sync_body(item))
+            .await?;
+        Ok(())
     }
 }
 
@@ -221,6 +342,24 @@ fn scrobble_body(
             "progress": progress,
         })
     }
+}
+
+/// The Simkl list/history key for a media type (`movies` / `shows`).
+fn sync_key(media_type: &str) -> &'static str {
+    match media_type {
+        "series" | "anime" | "show" | "tv" => "shows",
+        _ => "movies",
+    }
+}
+
+/// Build a `/sync/*` mutation body: `{ movies: [{ ids: { imdb } }] }`.
+fn sync_body(item: &WatchItem) -> Value {
+    let mut map = Map::new();
+    map.insert(
+        sync_key(&item.media_type).to_owned(),
+        json!([{ "ids": { "imdb": item.imdb_id } }]),
+    );
+    Value::Object(map)
 }
 
 /// Flatten Simkl's `sync/watchlist` (`{ movies, shows, anime }`) into a uniform
@@ -260,68 +399,6 @@ fn parse_watchlist(body: &Value) -> Vec<Value> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Token storage (provider_settings)
-// ---------------------------------------------------------------------------
-
-fn set_setting_in(conn: &rusqlite::Connection, key: &str, value: &str) -> Result<(), String> {
-    conn.execute(
-        "INSERT INTO provider_settings (key, value, updated_at) VALUES (?1, ?2, ?3) \
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        rusqlite::params![key, value, crate::db::now_ms()],
-    )
-    .map_err(|e| format!("store setting {key}: {e}"))?;
-    Ok(())
-}
-
-fn get_setting_in(conn: &rusqlite::Connection, key: &str) -> Result<Option<String>, String> {
-    conn.query_row(
-        "SELECT value FROM provider_settings WHERE key = ?1",
-        [key],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(|e| format!("read setting {key}: {e}"))
-}
-
-/// Current connection status, used by `GET /api/v1/simkl/status`.
-pub async fn status(client: &Simkl, db: &Database) -> Value {
-    let (token, user) = {
-        let conn = db.lock().await;
-        (
-            get_setting_in(&conn, KEY_ACCESS_TOKEN).unwrap_or(None),
-            get_setting_in(&conn, KEY_USER_NAME).unwrap_or(None),
-        )
-    };
-    json!({
-        "configured": client.configured(),
-        "connected": token.is_some(),
-        "user": user,
-    })
-}
-
-/// Store a freshly-obtained access token (used by tests to seed a connection).
-pub async fn store_token(db: &Database, token: &str) {
-    let conn = db.lock().await;
-    let _ = set_setting_in(&conn, KEY_ACCESS_TOKEN, token);
-}
-
-/// Clear tokens (disconnect).
-pub async fn disconnect(db: &Database) {
-    let conn = db.lock().await;
-    let _ = conn.execute("DELETE FROM provider_settings WHERE key IN (?1, ?2, ?3)", [
-        KEY_ACCESS_TOKEN,
-        KEY_USER_NAME,
-        KEY_PENDING_CODE,
-    ]);
-}
-
-/// Read the stored access token, if any.
-pub async fn access_token(db: &Database) -> Option<String> {
-    let conn = db.lock().await;
-    get_setting_in(&conn, KEY_ACCESS_TOKEN).unwrap_or(None)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,5 +434,26 @@ mod tests {
         assert_eq!(items[0]["media_type"], "movie");
         assert_eq!(items[1]["media_type"], "series");
         assert_eq!(items[1]["name"], "Breaking Bad");
+    }
+
+    #[test]
+    fn sync_body_keys_by_media_type() {
+        let movie = WatchItem {
+            imdb_id: "tt0133093".into(),
+            media_type: "movie".into(),
+            title: "The Matrix".into(),
+            year: Some(1999),
+            season: None,
+            episode: None,
+        };
+        let body = sync_body(&movie);
+        assert_eq!(body["movies"][0]["ids"]["imdb"], "tt0133093");
+        assert!(body.get("shows").is_none());
+
+        let show = WatchItem {
+            media_type: "series".into(),
+            ..movie
+        };
+        assert_eq!(sync_body(&show)["shows"][0]["ids"]["imdb"], "tt0133093");
     }
 }

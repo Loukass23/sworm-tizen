@@ -7,21 +7,21 @@ import { RoomNav } from "./shell/RoomNav"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 import {
   fetchProviders,
-  fetchSimklStatus,
+  fetchTrackingStatus,
   remotePageUrl,
-  simklConnect,
-  simklDisconnect,
-  simklPoll,
+  trackingConnect,
+  trackingDisconnect,
+  trackingPoll,
   triggerScan,
   type ProvidersInfo,
-  type SimklStatus,
+  type TrackingStatus,
 } from "@/lib/api"
 import { getRemoteCode, useRemoteStatus } from "@/lib/remoteHost"
 
 interface SettingsViewProps {
   onNavigate: (room: RoomId) => void
   /** Notified after a connect/disconnect so the dashboard watchlist refreshes. */
-  onSimklChanged?: () => void
+  onTrackingChanged?: () => void
 }
 
 const SIMKL_KEY = "settings-simkl"
@@ -55,13 +55,13 @@ function syncLabel(sync: SyncStatus): string {
 }
 
 /**
- * Settings room: configured stream sources (read-only), the Simkl device-code
+ * Settings room: configured stream sources (read-only), the tracker device-code
  * connection, and a library rescan. SwormHarbor keeps all secrets on the backend, so
  * this screen only ever renders non-sensitive summaries.
  */
-export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) {
+export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProps) {
   const [providers, setProviders] = useState<ProvidersInfo | null>(null)
-  const [status, setStatus] = useState<SimklStatus | null>(null)
+  const [status, setStatus] = useState<TrackingStatus | null>(null)
   const [pin, setPin] = useState<string | null>(null)
   const [verificationUrl, setVerificationUrl] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -71,7 +71,7 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
   const refresh = useCallback(async () => {
     const [providersResult, statusResult] = await Promise.allSettled([
       fetchProviders(),
-      fetchSimklStatus(),
+      fetchTrackingStatus(),
     ])
     setProviders(providersResult.status === "fulfilled" ? providersResult.value : null)
     setStatus(statusResult.status === "fulfilled" ? statusResult.value : null)
@@ -82,7 +82,7 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
     void (async () => {
       const [providersResult, statusResult] = await Promise.allSettled([
         fetchProviders(),
-        fetchSimklStatus(),
+        fetchTrackingStatus(),
       ])
       if (cancelled) return
       setProviders(providersResult.status === "fulfilled" ? providersResult.value : null)
@@ -128,29 +128,29 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
     setError(null)
     try {
       if (connected) {
-        await simklDisconnect()
+        await trackingDisconnect()
         await refresh()
-        onSimklChanged?.()
+        onTrackingChanged?.()
       } else if (pin) {
-        const result = await simklPoll()
+        const result = await trackingPoll()
         if (result.connected) {
           setPin(null)
           await refresh()
-          onSimklChanged?.()
+          onTrackingChanged?.()
         } else {
           setError("Not authorized yet. Enter the code at the link, then check again.")
         }
       } else {
-        const result = await simklConnect()
+        const result = await trackingConnect()
         setPin(result.user_code)
         setVerificationUrl(result.verification_url)
       }
     } catch {
-      setError("Simkl request failed. Try again.")
+      setError("Tracking request failed. Try again.")
     } finally {
       setBusy(false)
     }
-  }, [connected, pin, refresh, onSimklChanged])
+  }, [connected, pin, refresh, onTrackingChanged])
 
   const rescan = useCallback(async () => {
     setScanMessage("Scanning…")
@@ -194,7 +194,7 @@ export function SettingsView({ onNavigate, onSimklChanged }: SettingsViewProps) 
         <section className="settings__section" aria-label="Tracking">
           <h2 className="settings__section-title">Tracking</h2>
           <p className="settings__status">
-            Simkl:{" "}
+            {status?.label ?? "Tracking"}:{" "}
             {status?.configured
               ? connected
                 ? `connected${status.user ? ` as ${status.user}` : ""}`

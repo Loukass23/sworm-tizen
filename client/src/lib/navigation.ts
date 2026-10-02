@@ -33,6 +33,14 @@ export type ScopeLayout =
 export interface FocusableOptions<Props = unknown> {
   focusKey: string
   onEnterPress?: (props: Props) => void
+  /**
+   * When set, a held Enter ("OK") opens a context action for this node instead
+   * of pressing Enter. Opt in per node: nodes without it keep the immediate
+   * keydown dispatch, so buttons stay snappy.
+   */
+  onLongPress?: (props: Props) => void
+  /** Hold duration before `onLongPress` fires (default 550ms). */
+  longPressMs?: number
   onFocus?: (layout: FocusDetails, props: Props) => void
   onArrowPress?: (direction: Direction, props: Props) => boolean
   extraProps?: Props
@@ -42,7 +50,10 @@ export interface FocusableOptions<Props = unknown> {
   trackChildren?: boolean
   /** Accepted for API compatibility with the previous engine; no-op here. */
   saveLastFocusedChild?: boolean
-  /** Focus is trapped by scope membership, so this is a no-op. */
+  /**
+   * Trap the D-pad inside this scope while mounted (an open overlay), so focus
+   * can never escape to the screen underneath.
+   */
   isFocusBoundary?: boolean
 }
 
@@ -62,6 +73,47 @@ interface FocusNode {
 const nodes = new Map<string, FocusNode>()
 const scopeLayouts = new Map<string, { layout: ScopeLayout; signature: string }>()
 const listeners = new Set<() => void>()
+
+/**
+ * Scopes that trap the D-pad for as long as they are mounted (an open overlay).
+ * While any boundary is registered, movement that would leave its scope is
+ * refused, so the OSD (still registered underneath) can never steal the ring.
+ * A stack: the most recently mounted boundary wins, mirroring the back stack.
+ */
+const focusBoundaries: Array<{ scope: string; onEmpty?: string }> = []
+
+/** The scope whose trap is currently in force, if any. */
+function activeBoundary(): { scope: string; onEmpty?: string } | null {
+  for (let i = focusBoundaries.length - 1; i >= 0; i -= 1) {
+    const boundary = focusBoundaries[i]
+    // A boundary whose nodes have all unmounted is stale — skip it.
+    if (nodesInScope(boundary.scope).length > 0) return boundary
+  }
+  return null
+}
+
+/** Register/unregister a trap scope; returns the disposer. */
+export function pushFocusBoundary(scope: string, onEmpty?: string): () => void {
+  const entry = { scope, onEmpty }
+  focusBoundaries.push(entry)
+  // Land the ring inside the boundary as soon as it has anything focusable.
+  const land = () => {
+    if (activeBoundary() !== entry) return
+    const inScope = nodesInScope(scope)
+    if (inScope.length === 0) return
+    if (activeKey && inScope.some((node) => node.key === activeKey)) return
+    activate(inScope[0].key)
+  }
+  land()
+  // Nodes register after this runs (children mount after their parent's ref), so
+  // also try on the next frame — cheap, one-shot, no polling.
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(land)
+
+  return () => {
+    const index = focusBoundaries.lastIndexOf(entry)
+    if (index >= 0) focusBoundaries.splice(index, 1)
+  }
+}
 
 let activeKey: string | null = null
 let pendingKey: string | null = null
@@ -90,7 +142,19 @@ function unregister(key: string): void {
   nodes.delete(key)
   if (activeKey === key) {
     activeKey = null
-    emit()
+    // Re-home the ring: into a still-open trap if one exists, else the first
+    // focusable node. Without this a closing panel can strand focus on nothing.
+    const boundary = activeBoundary()
+    if (boundary) {
+      const inScope = nodesInScope(boundary.scope)
+      if (inScope.length > 0) {
+        activate(inScope[0].key)
+        return
+      }
+    }
+    const next = firstFocusable()
+    if (next && next !== key) activate(next)
+    else emit()
   }
 }
 
@@ -236,6 +300,8 @@ function firstFocusable(): string | null {
 
 function moveFocus(direction: Direction): void {
   if (inputLocked) return
+  // A D-pad move while Enter is held cancels the pending long press.
+  clearPress()
 
   if (!activeKey) {
     const first = firstFocusable()
@@ -253,6 +319,22 @@ function moveFocus(direction: Direction): void {
   if (options.onArrowPress?.(direction, options.extraProps as never) === false) return
 
   const next = resolveNext(activeKey, direction)
+
+  // While a trap scope is open, refuse any move that would leave it. `next` may
+  // legitimately be null at the edge of the trap, which simply holds the ring.
+  const boundary = activeBoundary()
+  if (boundary) {
+    const target = next ? nodes.get(next) : undefined
+    if (!target || target.scope !== boundary.scope) {
+      // Re-home onto the trap's first node if focus somehow sat outside it.
+      const inScope = nodesInScope(boundary.scope)
+      if (inScope.length > 0 && !inScope.some((n) => n.key === activeKey)) {
+        activate(inScope[0].key)
+      }
+      return
+    }
+  }
+
   if (next && next !== activeKey) {
     inputLocked = true
     requestAnimationFrame(() => {
@@ -276,6 +358,29 @@ const KEY_CODE_DIRECTIONS: Record<number, Direction> = {
   40: "down",
 }
 
+/**
+ * Long-press bookkeeping. Enter keydown on a node that opted into `onLongPress`
+ * starts a timer; the node's normal select fires on keyup only if the hold was
+ * short. A fire while held consumes the press so keyup does not also select.
+ */
+const DEFAULT_LONG_PRESS_MS = 550
+let pressTimer: number | null = null
+let pressKey: string | null = null
+let longPressFired = false
+
+function clearPress(): void {
+  if (pressTimer != null) {
+    window.clearTimeout(pressTimer)
+    pressTimer = null
+  }
+  pressKey = null
+  longPressFired = false
+}
+
+function isEnter(event: KeyboardEvent): boolean {
+  return event.key === "Enter" || event.keyCode === 13
+}
+
 function handleKeyDown(event: KeyboardEvent): void {
   const direction = KEY_DIRECTIONS[event.key] ?? KEY_CODE_DIRECTIONS[event.keyCode]
   if (direction) {
@@ -283,13 +388,50 @@ function handleKeyDown(event: KeyboardEvent): void {
     moveFocus(direction)
     return
   }
-  if (event.key === "Enter" || event.keyCode === 13) {
-    const node = activeKey ? nodes.get(activeKey) : null
-    if (!node) return
-    event.preventDefault()
-    const options = node.getOptions()
+  if (!isEnter(event)) return
+
+  const node = activeKey ? nodes.get(activeKey) : null
+  if (!node) return
+  const options = node.getOptions()
+  event.preventDefault()
+
+  // No long-press handler: keep the immediate, snappy keydown dispatch.
+  if (!options.onLongPress) {
     options.onEnterPress?.(options.extraProps as never)
+    return
   }
+
+  // Held key auto-repeat must not restart the timer.
+  if (event.repeat || pressKey != null) return
+
+  pressKey = activeKey
+  longPressFired = false
+  pressTimer = window.setTimeout(() => {
+    pressTimer = null
+    // Focus moved while Enter was held — cancel instead of opening a stale menu.
+    if (pressKey !== activeKey) {
+      clearPress()
+      return
+    }
+    longPressFired = true
+    const current = pressKey ? nodes.get(pressKey) : null
+    if (!current) return
+    const currentOptions = current.getOptions()
+    currentOptions.onLongPress?.(currentOptions.extraProps as never)
+  }, options.longPressMs ?? DEFAULT_LONG_PRESS_MS)
+}
+
+function handleKeyUp(event: KeyboardEvent): void {
+  if (!isEnter(event) || pressKey == null) return
+  const key = pressKey
+  const fired = longPressFired
+  clearPress()
+  // A long press already opened its menu; the release must not also select.
+  if (fired) return
+  const node = nodes.get(key)
+  if (!node) return
+  const options = node.getOptions()
+  options.onEnterPress?.(options.extraProps as never)
 }
 
 interface NavGlobal extends Window {
@@ -301,6 +443,7 @@ if (typeof window !== "undefined") {
   if (!target.__swormharborNavBound) {
     target.__swormharborNavBound = true
     window.addEventListener("keydown", handleKeyDown)
+    window.addEventListener("keyup", handleKeyUp)
   }
 }
 
@@ -333,13 +476,21 @@ export function useScopeLayout(scope: string, layout: ScopeLayout): void {
 export function useFocusable<Props = unknown, El extends HTMLElement = HTMLElement>(
   options: FocusableOptions<Props>,
 ): { ref: (el: El | null) => void; focused: boolean } {
-  const { focusKey, focusable = true } = options
+  const { focusKey, focusable = true, isFocusBoundary = false } = options
   const scope = useContext(FocusContext)
   const optionsRef = useRef(options)
 
   useEffect(() => {
     optionsRef.current = options
   })
+
+  // A boundary node traps the D-pad inside its scope while it is mounted. The
+  // node itself is usually non-focusable (a panel container), so this is driven
+  // by the scope, not by the node's own registration.
+  useEffect(() => {
+    if (!isFocusBoundary) return
+    return pushFocusBoundary(scope)
+  }, [isFocusBoundary, scope])
 
   const ref = useCallback(
     (el: El | null) => {
@@ -371,6 +522,41 @@ interface TizenHwKeyEvent extends Event {
   keyName?: string
 }
 
+/** Mounted back-key handlers, in mount order; the last one is innermost. */
+const backHandlers: Array<{ current: () => void }> = []
+
+/** Run only the innermost mounted back handler. */
+function dispatchBack(): void {
+  const handler = backHandlers[backHandlers.length - 1]
+  handler?.current()
+}
+
+interface BackGlobal extends Window {
+  __swormharborBackBound?: boolean
+}
+
+if (typeof window !== "undefined") {
+  const target = window as BackGlobal
+  if (!target.__swormharborBackBound) {
+    target.__swormharborBackBound = true
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (BACK_KEYS.has(event.key) || BACK_KEY_CODES.has(event.keyCode)) {
+        event.preventDefault()
+        event.stopPropagation()
+        dispatchBack()
+      }
+    }
+    const onHwKey = (event: Event) => {
+      if ((event as TizenHwKeyEvent).keyName === "back") {
+        event.preventDefault()
+        dispatchBack()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    window.addEventListener("tizenhwkey", onHwKey as EventListener)
+  }
+}
+
 /**
  * Registers a global handler for the hardware "back"/Return key across
  * platforms:
@@ -386,24 +572,14 @@ export function useBackKey(handler: () => void): void {
   }, [handler])
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (BACK_KEYS.has(event.key) || BACK_KEY_CODES.has(event.keyCode)) {
-        event.preventDefault()
-        event.stopPropagation()
-        handlerRef.current()
-      }
-    }
-    const onHwKey = (event: Event) => {
-      if ((event as TizenHwKeyEvent).keyName === "back") {
-        event.preventDefault()
-        handlerRef.current()
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    window.addEventListener("tizenhwkey", onHwKey as EventListener)
+    // A stack, so the most-recently-mounted handler (the innermost overlay)
+    // wins. A single global listener would fire every handler at once — a
+    // player nested under a room would run both back actions, so closing a
+    // panel (e.g. the stream picker) would also exit playback.
+    backHandlers.push(handlerRef)
     return () => {
-      window.removeEventListener("keydown", onKeyDown)
-      window.removeEventListener("tizenhwkey", onHwKey as EventListener)
+      const index = backHandlers.lastIndexOf(handlerRef)
+      if (index >= 0) backHandlers.splice(index, 1)
     }
   }, [])
 }

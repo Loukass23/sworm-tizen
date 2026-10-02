@@ -9,20 +9,31 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     fetchProviders: vi.fn(),
-    fetchSimklStatus: vi.fn(),
-    simklConnect: vi.fn(),
-    simklDisconnect: vi.fn(),
-    simklPoll: vi.fn(),
+    fetchTrackingStatus: vi.fn(),
+    trackingConnect: vi.fn(),
+    trackingDisconnect: vi.fn(),
+    trackingPoll: vi.fn(),
     triggerScan: vi.fn(),
   }
 })
 
-import { fetchProviders, fetchSimklStatus } from "@/lib/api"
+import { fetchProviders, fetchTrackingStatus } from "@/lib/api"
+
+const status = (
+  overrides: Partial<import("@/lib/api").TrackingStatus> = {},
+): import("@/lib/api").TrackingStatus => ({
+  provider: "simkl",
+  label: "Simkl",
+  configured: false,
+  connected: false,
+  user: null,
+  ...overrides,
+})
 
 describe("SettingsView", () => {
   beforeEach(() => {
     vi.mocked(fetchProviders).mockReset()
-    vi.mocked(fetchSimklStatus).mockReset()
+    vi.mocked(fetchTrackingStatus).mockReset()
   })
 
   it("lists configured sources and the TorBox state", async () => {
@@ -35,11 +46,7 @@ describe("SettingsView", () => {
       ],
       torbox_configured: true,
     })
-    vi.mocked(fetchSimklStatus).mockResolvedValue({
-      configured: false,
-      connected: false,
-      user: null,
-    })
+    vi.mocked(fetchTrackingStatus).mockResolvedValue(status())
 
     render(<SettingsView onNavigate={vi.fn()} />)
 
@@ -49,13 +56,9 @@ describe("SettingsView", () => {
     expect(screen.getByRole("button", { name: "Rescan library" })).toBeInTheDocument()
   })
 
-  it("offers Connect when Simkl is configured but disconnected", async () => {
+  it("offers Connect when the tracker is configured but disconnected", async () => {
     vi.mocked(fetchProviders).mockResolvedValue({ addons: [], torbox_configured: false })
-    vi.mocked(fetchSimklStatus).mockResolvedValue({
-      configured: true,
-      connected: false,
-      user: null,
-    })
+    vi.mocked(fetchTrackingStatus).mockResolvedValue(status({ configured: true }))
 
     render(<SettingsView onNavigate={vi.fn()} />)
 
@@ -65,11 +68,7 @@ describe("SettingsView", () => {
 
   it("renders Harbor's eleven themes and applies the selected one", async () => {
     vi.mocked(fetchProviders).mockResolvedValue({ addons: [], torbox_configured: false })
-    vi.mocked(fetchSimklStatus).mockResolvedValue({
-      configured: false,
-      connected: false,
-      user: null,
-    })
+    vi.mocked(fetchTrackingStatus).mockResolvedValue(status())
 
     render(<SettingsView onNavigate={vi.fn()} />)
 

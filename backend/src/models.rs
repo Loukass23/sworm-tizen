@@ -75,6 +75,8 @@ pub struct MediaSummary {
     pub episode_number: Option<i64>,
     pub added_at: i64,
     pub favorite: bool,
+    /// Title-level watched flag (derived from `playback_state.completed`).
+    pub watched: bool,
     pub progress: Option<Progress>,
 }
 
@@ -119,6 +121,8 @@ pub struct MediaDetail {
     pub added_at: i64,
     pub updated_at: i64,
     pub favorite: bool,
+    /// Title-level watched flag (derived from `playback_state.completed`).
+    pub watched: bool,
     pub resume: Option<Progress>,
 }
 
@@ -130,6 +134,8 @@ pub struct EpisodeRef {
     pub resolution: Option<String>,
     pub duration_ms: Option<i64>,
     pub favorite: bool,
+    /// Whether this episode has been watched (derived from progress).
+    pub watched: bool,
     pub progress: Option<Progress>,
 }
 

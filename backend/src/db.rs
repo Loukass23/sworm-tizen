@@ -154,6 +154,23 @@ CREATE TABLE IF NOT EXISTS catalog_favorites (
     year         INTEGER,
     created_at   INTEGER NOT NULL
 );
+
+-- Title-level watched flag for catalog items. Distinct from `catalog_progress`
+-- (which is per-episode resume state): a series is marked watched as a whole
+-- title here, while episode progress continues to live in `catalog_progress`.
+CREATE TABLE IF NOT EXISTS catalog_watched (
+    key          TEXT PRIMARY KEY,
+    imdb_id      TEXT NOT NULL,
+    media_type   TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    poster_url   TEXT,
+    backdrop_url TEXT,
+    year         INTEGER,
+    watched      INTEGER NOT NULL DEFAULT 0,
+    updated_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_watched_imdb ON catalog_watched(imdb_id, watched);
 "#;
 
 /// A single long-lived SQLite connection guarded by a tokio mutex.

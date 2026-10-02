@@ -13,6 +13,8 @@ interface FocusableCardProps {
   rowId?: string
   onFocusItem: (item: CatalogItem, index: number) => void
   onSelect: (item: CatalogItem) => void
+  /** Held Enter on the focused card — opens the action menu (Stremio-style). */
+  onLongPress?: (item: CatalogItem) => void
 }
 
 const PRESS_FEEDBACK_MS = 180
@@ -26,6 +28,9 @@ const PRESS_FEEDBACK_MS = 180
  * Scroll containment is handled by the owning `Shelf`, which pans its row track
  * with `translate3d` from the focused index. Left/Right is clamped at the row
  * edges so focus can never leak diagonally into a neighbouring shelf.
+ *
+ * A watched tick / favorite heart reflect the item's local state; a held Enter
+ * invokes `onLongPress` (short Enter is the normal select).
  */
 export const FocusableCard = memo(function FocusableCard({
   item,
@@ -35,6 +40,7 @@ export const FocusableCard = memo(function FocusableCard({
   rowId = "",
   onFocusItem,
   onSelect,
+  onLongPress,
 }: FocusableCardProps) {
   const [pressed, setPressed] = useState(false)
   const pressTimer = useRef<number | null>(null)
@@ -55,11 +61,20 @@ export const FocusableCard = memo(function FocusableCard({
     [onSelect],
   )
 
+  const handleLongPress = useCallback(
+    (value: CatalogItem) => {
+      setPressed(false)
+      onLongPress?.(value)
+    },
+    [onLongPress],
+  )
+
   const { ref, focused } = useFocusable<CatalogItem, HTMLDivElement>({
     focusKey: catalogFocusKey(item, rowId),
     extraProps: item,
     onFocus: (_layout, value) => onFocusItem(value, index),
     onEnterPress: (value) => handleSelect(value),
+    onLongPress: onLongPress ? (value) => handleLongPress(value) : undefined,
     onArrowPress: (direction) => {
       if (direction === "left" && isFirst) return false
       if (direction === "right" && isLast) return false
@@ -92,6 +107,23 @@ export const FocusableCard = memo(function FocusableCard({
                 />
               </svg>
               {item.rating.toFixed(1)}
+            </span>
+          )}
+          {item.watched && (
+            <span className="card__watched" data-watched="" title="Watched" aria-label="Watched">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" fill="currentColor" />
+              </svg>
+            </span>
+          )}
+          {item.favorite && (
+            <span className="card__favorite" title="Favorite" aria-label="Favorite">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M12 21s-7-4.35-9.33-8.36A5.5 5.5 0 0 1 12 5.5a5.5 5.5 0 0 1 9.33 7.14C19 16.65 12 21 12 21z"
+                  fill="currentColor"
+                />
+              </svg>
             </span>
           )}
           <svg className="card__play" viewBox="0 0 24 24" aria-hidden="true">

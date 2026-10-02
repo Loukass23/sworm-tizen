@@ -50,8 +50,27 @@ declare global {
   interface AvPlayTrackInfo {
     index: number
     type: string
-    extra_info?: string
+    /**
+     * AVPlay reports this as an **object** carrying `language`, `codec` and
+     * channel details. A few firmwares hand back a JSON string of the same
+     * shape, so both are accepted by the reader.
+     */
+    extra_info?: AvPlayExtraInfo | string
     language?: string
+  }
+
+  /** Shape of the `extra_info` payload on an AVPlay track. */
+  interface AvPlayExtraInfo {
+    language?: string
+    lang?: string
+    language_code?: string
+    codec?: string
+    audio_codec?: string
+    audioCodec?: string
+    channels?: string | number
+    channel?: string
+    channel_count?: string | number
+    [key: string]: unknown
   }
 
   interface WebApisAvPlay {

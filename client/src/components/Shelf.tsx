@@ -33,6 +33,8 @@ interface ShelfProps {
   initialFocusedKey?: string | null
   onFocusItem: (item: CatalogItem) => void
   onSelect: (item: CatalogItem) => void
+  /** Held Enter on a card — opens the action menu. */
+  onLongPress?: (item: CatalogItem) => void
 }
 
 /**
@@ -59,6 +61,7 @@ export const Shelf = memo(function Shelf({
   initialFocusedKey,
   onFocusItem,
   onSelect,
+  onLongPress,
 }: ShelfProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
@@ -148,6 +151,7 @@ export const Shelf = memo(function Shelf({
               rowId={rowId}
               onFocusItem={handleFocus}
               onSelect={onSelect}
+              onLongPress={onLongPress}
             />
           ))}
         </div>

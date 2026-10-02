@@ -24,20 +24,30 @@ pub struct Config {
     pub simkl_client_id: Option<String>,
 }
 
+use std::collections::HashMap;
+
 impl Config {
     pub fn from_env() -> Self {
+        let dotenv = parse_dotenv();
+        let get = |k: &str| std::env::var(k).ok().or_else(|| dotenv.get(k).cloned());
+
         Self {
-            bind: std::env::var("SWORMHARBOR_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_owned()),
-            media_root: env_path("SWORMHARBOR_MEDIA_ROOT", "/data/media"),
-            db_path: env_path("SWORMHARBOR_DB_PATH", "swormharbor.db"),
-            client_dist: env_path("SWORMHARBOR_CLIENT_DIST", "/app/public"),
+            bind: get("SWORMHARBOR_BIND").unwrap_or_else(|| "0.0.0.0:8080".to_owned()),
+            media_root: get("SWORMHARBOR_MEDIA_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/data/media")),
+            db_path: get("SWORMHARBOR_DB_PATH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("swormharbor.db")),
+            client_dist: get("SWORMHARBOR_CLIENT_DIST")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/app/public")),
             rescan_interval: Duration::from_secs(
-                std::env::var("SWORMHARBOR_RESCAN_INTERVAL")
-                    .ok()
+                get("SWORMHARBOR_RESCAN_INTERVAL")
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(60),
             ),
-            ffprobe: std::env::var("SWORMHARBOR_FFPROBE").ok().and_then(|raw| {
+            ffprobe: get("SWORMHARBOR_FFPROBE").and_then(|raw| {
                 let v = raw.trim();
                 if v.is_empty() || v == "0" {
                     None
@@ -47,16 +57,31 @@ impl Config {
                     Some(v.to_owned())
                 }
             }),
-            public_url: std::env::var("SWORMHARBOR_PUBLIC_URL")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
-            simkl_client_id: std::env::var("SIMKL_CLIENT_ID")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
+            public_url: get("SWORMHARBOR_PUBLIC_URL").filter(|v| !v.trim().is_empty()),
+            simkl_client_id: get("SIMKL_CLIENT_ID").filter(|v| !v.trim().is_empty()),
         }
     }
 }
 
-fn env_path(key: &str, default: &str) -> PathBuf {
-    std::env::var(key).unwrap_or_else(|_| default.to_owned()).into()
+fn parse_dotenv() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for candidate in [".env", "../.env"] {
+        if let Ok(content) = std::fs::read_to_string(candidate) {
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((key, val)) = line.split_once('=') {
+                    let key = key.trim();
+                    let val = val.trim().trim_matches('"').trim_matches('\'');
+                    if !key.is_empty() {
+                        map.insert(key.to_owned(), val.to_owned());
+                    }
+                }
+            }
+            break;
+        }
+    }
+    map
 }

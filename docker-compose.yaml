@@ -30,6 +30,7 @@ services:
       # container can resolve streams without baking secrets into the image.
       TORBOX_API_KEY: "${TORBOX_API_KEY:-}"
       STREMIO_ADDONS: "${STREMIO_ADDONS:-}"
+      SIMKL_CLIENT_ID: "${SIMKL_CLIENT_ID:-}"
 
     volumes:
       - /media:/media:ro

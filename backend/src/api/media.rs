@@ -90,6 +90,7 @@ pub async fn detail(
         .is_some();
 
     let resume = progress_for(&conn, id)?;
+    let watched = resume.as_ref().map(|p| p.completed).unwrap_or(false);
     drop(conn);
 
     // A zero-byte entry means the library points at a release that is not on
@@ -150,6 +151,7 @@ pub async fn detail(
         added_at,
         updated_at,
         favorite,
+        watched,
         resume,
     }))
 }
@@ -229,6 +231,8 @@ pub async fn series_detail(
     let mut seasons_map: BTreeMap<i64, Vec<EpisodeRef>> = BTreeMap::new();
     for (eid, season_number, episode_number, etitle, resolution, duration_ms) in episodes {
         let number = season_number.unwrap_or(1);
+        let progress = progress_map.remove(&eid);
+        let watched = progress.as_ref().map(|p| p.completed).unwrap_or(false);
         seasons_map.entry(number).or_default().push(EpisodeRef {
             id: eid,
             episode_number,
@@ -236,7 +240,8 @@ pub async fn series_detail(
             resolution,
             duration_ms,
             favorite: favorite_set.contains(&eid),
-            progress: progress_map.remove(&eid),
+            watched,
+            progress,
         });
     }
 

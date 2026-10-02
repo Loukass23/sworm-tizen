@@ -44,7 +44,9 @@ pub async fn browse(State(state): State<AppState>) -> AppResult<Json<Value>> {
         if let Ok(items) = resolver.top(query, 20).await
             && !items.is_empty()
         {
-            rails.push(json!({ "id": query, "title": title, "items": items }));
+            let mut values = items_to_values(&items);
+            attach_anime_favorites(&state, &mut values).await;
+            rails.push(json!({ "id": query, "title": title, "items": values }));
         }
     }
 
@@ -55,10 +57,50 @@ pub async fn browse(State(state): State<AppState>) -> AppResult<Json<Value>> {
         && let Ok(items) = resolver.top("", 24).await
         && !items.is_empty()
     {
-        rails.push(json!({ "id": "top", "title": "Top Anime", "items": items }));
+        let mut values = items_to_values(&items);
+        attach_anime_favorites(&state, &mut values).await;
+        rails.push(json!({ "id": "top", "title": "Top Anime", "items": values }));
     }
 
     Ok(Json(json!({ "rails": rails })))
+}
+
+/// Serialize resolver items so per-user flags (`favorite`) can be attached.
+fn items_to_values(items: &[crate::providers::AnimeMetadata]) -> Vec<Value> {
+    items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap_or(Value::Null))
+        .collect()
+}
+
+/// Mark each anime item that the user favorited (keyed by `mal-<id>`), reusing
+/// the same `catalog_favorites` table as catalog cards.
+async fn attach_anime_favorites(state: &AppState, items: &mut [Value]) {
+    let ids: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            item.get("external_id")
+                .and_then(|v| v.as_str())
+                .map(|id| format!("mal-{id}"))
+        })
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let favorites = {
+        let conn = state.db.lock().await;
+        super::catalog::ids_set(&conn, "catalog_favorites", "", &ids)
+    };
+    for item in items.iter_mut() {
+        let Some(key) = item
+            .get("external_id")
+            .and_then(|v| v.as_str())
+            .map(|id| format!("mal-{id}"))
+        else {
+            continue;
+        };
+        item["favorite"] = json!(favorites.contains(&key));
+    }
 }
 
 /// Search upstream anime metadata (Jikan). Results are not cached here; use

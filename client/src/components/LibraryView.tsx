@@ -3,12 +3,15 @@ import { getCurrentFocusKey, setFocus, useBackKey, useScopeLayout } from "@/lib/
 import { catalogFocusKey } from "@/lib/keys"
 import { Shelf } from "./Shelf"
 import { OfflineState } from "./OfflineState"
+import { MediaCardMenu, type CardMenuAction } from "./MediaCardMenu"
 import { RoomNav } from "./shell/RoomNav"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 import {
   fetchLibrary,
   fetchMediaDetail,
   playableFromDetail,
+  saveMediaFavorite,
+  saveMediaWatched,
   type CatalogItem,
   type MediaSummary,
   type Playable,
@@ -29,6 +32,8 @@ function toDisplay(item: MediaSummary): CatalogItem {
     poster_url: item.poster_url,
     backdrop_url: item.backdrop_url,
     description: null,
+    watched: item.watched,
+    favorite: item.favorite,
   }
 }
 
@@ -110,6 +115,14 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
 
   const reload = useCallback(() => setReloadToken((token) => token + 1), [])
 
+  const [menu, setMenu] = useState<{ item: CatalogItem; actions: CardMenuAction[] } | null>(null)
+  const menuFocusRef = useRef<string | null>(null)
+  const closeMenu = useCallback(() => {
+    const key = menuFocusRef.current
+    setMenu(null)
+    if (key) void setFocus(key)
+  }, [])
+
   const openItem = useCallback(
     async (item: CatalogItem) => {
       const summary = byId.current.get(item.imdb_id)
@@ -126,6 +139,62 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
       }
     },
     [onPlay],
+  )
+
+  const buildActions = useCallback(
+    (item: CatalogItem): CardMenuAction[] => {
+      const summary = byId.current.get(item.imdb_id)
+      if (!summary) return []
+      const watched = item.watched ?? summary.watched ?? false
+      const favorite = item.favorite ?? summary.favorite ?? false
+
+      const patch = (change: Partial<CatalogItem>) => {
+        setShelves((current) =>
+          current.map((shelf) => ({
+            ...shelf,
+            items: shelf.items.map((entry) =>
+              entry.imdb_id === item.imdb_id ? { ...entry, ...change } : entry,
+            ),
+          })),
+        )
+        byId.current.set(item.imdb_id, {
+          ...summary,
+          ...(change.watched != null ? { watched: change.watched } : {}),
+          ...(change.favorite != null ? { favorite: change.favorite } : {}),
+        })
+      }
+
+      return [
+        { id: "play", label: "Play", onSelect: () => void openItem(item) },
+        {
+          id: "watched",
+          label: watched ? "Mark as unwatched" : "Mark as watched",
+          onSelect: () => {
+            const next = !watched
+            patch({ watched: next })
+            void saveMediaWatched(summary.id, next)
+          },
+        },
+        {
+          id: "favorite",
+          label: favorite ? "Unfavorite" : "Favorite",
+          onSelect: () => {
+            const next = !favorite
+            patch({ favorite: next })
+            void saveMediaFavorite(summary.id, next)
+          },
+        },
+      ]
+    },
+    [openItem],
+  )
+
+  const openMenu = useCallback(
+    (item: CatalogItem, focusKey: string) => {
+      menuFocusRef.current = focusKey
+      setMenu({ item, actions: buildActions(item) })
+    },
+    [buildActions],
   )
 
   return (
@@ -149,6 +218,7 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
                 rowId={shelf.title}
                 onFocusItem={() => undefined}
                 onSelect={(item) => void openItem(item)}
+                onLongPress={(item) => openMenu(item, catalogFocusKey(item, shelf.title))}
               />
             ))}
             {shelves.length === 0 && (
@@ -159,6 +229,16 @@ export function LibraryView({ room, onPlay, onNavigate }: LibraryViewProps) {
           </>
         )}
       </div>
+
+      {menu && (
+        <MediaCardMenu
+          title={menu.item.name}
+          subtitle={menu.item.media_type === "series" ? "Series" : "Movie"}
+          posterUrl={menu.item.poster_url}
+          actions={menu.actions}
+          onClose={closeMenu}
+        />
+      )}
 
       {resolving && (
         <div className="resolving" role="status" aria-live="polite">

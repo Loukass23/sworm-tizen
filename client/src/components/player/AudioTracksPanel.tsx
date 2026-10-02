@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
-import type { AudioTrack } from "./MediaSurface"
+import type { AudioTrack } from "./audioTracks"
 
 const AUDIO_FOCUS_KEY = "player-audio-panel"
 
@@ -96,6 +96,10 @@ function AudioTrackRow({ track, active, onSelect }: AudioTrackRowProps) {
     onEnterPress: () => onSelect(track.index),
   })
 
+  const detail = [track.codec, track.channels ? `${track.channels} ch` : null]
+    .filter(Boolean)
+    .join(" · ")
+
   return (
     <li>
       <button
@@ -106,8 +110,15 @@ function AudioTrackRow({ track, active, onSelect }: AudioTrackRowProps) {
         className="player__panel-item tv-focusable"
         onClick={() => onSelect(track.index)}
       >
-        <span>{track.label}</span>
-        {active && <span className="player__panel-check" aria-label="Selected">✓</span>}
+        <span className="player__audio-main">
+          <span className="player__audio-label">{track.label}</span>
+          {detail && <span className="player__audio-meta">{detail}</span>}
+        </span>
+        {active && (
+          <span className="player__panel-check" aria-label="Selected">
+            ✓
+          </span>
+        )}
       </button>
     </li>
   )

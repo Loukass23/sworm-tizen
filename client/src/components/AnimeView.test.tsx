@@ -60,6 +60,7 @@ describe("AnimeView", () => {
       setFocus("card-filter=airing:mal-5114")
     })
     fireEvent.keyDown(window, { key: "Enter" })
+    fireEvent.keyUp(window, { key: "Enter" })
 
     expect(onOpenAnime).toHaveBeenCalledTimes(1)
     expect(onOpenAnime).toHaveBeenCalledWith(expect.objectContaining({ external_id: "5114" }))

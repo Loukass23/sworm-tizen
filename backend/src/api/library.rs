@@ -186,6 +186,7 @@ pub async fn list(
                 episode_number,
                 added_at,
                 favorite,
+                watched: completed,
                 progress,
             })
         })?;

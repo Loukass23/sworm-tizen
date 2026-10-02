@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { CatalogRoom, type RoomShelf } from "@/components/CatalogRoom"
+import type { CardMenuAction } from "@/components/MediaCardMenu"
 import { SearchView } from "@/components/SearchView"
 import { SeriesDetailView } from "@/components/SeriesDetailView"
 import { MovieDetailView } from "@/components/MovieDetailView"
@@ -16,9 +17,13 @@ import {
   fetchCatalogDetail,
   fetchCatalogs,
   fetchMediaDetail,
-  fetchSimklWatchlist,
+  fetchTrackingWatchlist,
   playableFromDetail,
   resolveCatalogStream,
+  saveCatalogFavorite,
+  saveCatalogWatched,
+  trackingAddToWatchlist,
+  trackingRemoveFromWatchlist,
   type AnimeItem,
   type CatalogContinueItem,
   type CatalogEntry,
@@ -44,9 +49,14 @@ function cardKey(item: CatalogItem): string {
 
 /** Catalog progress target for a movie (no season/episode). */
 function movieTarget(item: CatalogItem): CatalogProgressTarget {
+  return catalogTarget(item)
+}
+
+/** Title-level catalog target (season/episode null) for watched/favorite/watchlist. */
+function catalogTarget(item: CatalogItem): CatalogProgressTarget {
   return {
     imdb_id: item.imdb_id,
-    media_type: "movie",
+    media_type: item.media_type,
     title: item.name,
     poster_url: item.poster_url,
     backdrop_url: item.backdrop_url,
@@ -90,9 +100,9 @@ export default function App() {
   const [resolvingTitle, setResolvingTitle] = useState<string | null>(null)
   const [resolveError, setResolveError] = useState<string | null>(null)
 
-  // Simkl watchlist (empty unless connected) + a refresh token for the connect flow.
-  const [simklWatchlist, setSimklWatchlist] = useState<CatalogItem[]>([])
-  const [simklToken, setSimklToken] = useState(0)
+  // Tracker watchlist (empty unless connected) + a refresh token for the connect flow.
+  const [trackingWatchlist, setTrackingWatchlist] = useState<CatalogItem[]>([])
+  const [trackingToken, setTrackingToken] = useState(0)
 
   // Boot splash: hold a branded overlay until the first catalog load settles
   // (with a short minimum so it never blinks), then fade it out. Only the very
@@ -119,9 +129,9 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    void fetchSimklWatchlist().then((items) => {
+    void fetchTrackingWatchlist().then((items) => {
       if (cancelled) return
-      setSimklWatchlist(
+      setTrackingWatchlist(
         items.map((item) => ({
           imdb_id: item.imdb_id,
           media_type: item.media_type,
@@ -136,9 +146,9 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [simklToken])
+  }, [trackingToken])
 
-  const refreshSimkl = useCallback(() => setSimklToken((token) => token + 1), [])
+  const refreshTracking = useCallback(() => setTrackingToken((token) => token + 1), [])
 
   // Companion remote: publish an idle "now playing" snapshot at boot, and route
   // phone navigation through the same keyboard layer the TV remote uses.
@@ -266,6 +276,8 @@ export default function App() {
     poster_url: item.backdrop_url ?? item.poster_url,
     backdrop_url: item.backdrop_url,
     description: null,
+    watched: item.watched ?? false,
+    favorite: item.favorite ?? false,
   }))
 
   const openItem = useCallback(
@@ -286,6 +298,122 @@ export default function App() {
       setView("detail")
     },
     [continueWatching, playContinue],
+  )
+
+  const watchlistIds = useMemo(
+    () => new Set(trackingWatchlist.map((item) => item.imdb_id)),
+    [trackingWatchlist],
+  )
+
+  // Optimistically patch a card's watched/favorite flag across every shelf.
+  const patchItem = useCallback((imdbId: string, patch: Partial<CatalogItem>) => {
+    setShelves((current) => {
+      const next: Record<string, CatalogItem[]> = {}
+      for (const [key, items] of Object.entries(current)) {
+        next[key] = items.some((item) => item.imdb_id === imdbId)
+          ? items.map((item) => (item.imdb_id === imdbId ? { ...item, ...patch } : item))
+          : items
+      }
+      return next
+    })
+    setContinueWatching((current) =>
+      current.map((item) =>
+        `cw:${item.key}` === imdbId || item.imdb_id === imdbId ? { ...item, ...patch } : item,
+      ),
+    )
+    setTrackingWatchlist((current) =>
+      current.map((item) => (item.imdb_id === imdbId ? { ...item, ...patch } : item)),
+    )
+  }, [])
+
+  // Long-press actions for a catalog card (or a Continue Watching card).
+  const catalogActions = useCallback(
+    (item: CatalogItem, room: RoomId): CardMenuAction[] => {
+      const continuing = continueWatching.find(
+        (entry) => `cw:${entry.key}` === item.imdb_id || entry.key === item.imdb_id,
+      )
+      const target = continuing ? continueTarget(continuing) : catalogTarget(item)
+
+      const watched = item.watched ?? continuing?.progress.completed ?? false
+      const favorite = item.favorite ?? false
+      const inWatchlist = watchlistIds.has(target.imdb_id)
+      const playLabel = item.media_type === "series" && !continuing ? "Play…" : "Play"
+
+      return [
+        {
+          id: "play",
+          label: playLabel,
+          onSelect: () => {
+            if (continuing) playContinue(continuing)
+            else if (item.media_type === "movie") launch(target, item.imdb_id, item.name)
+            else openItem(item, room)
+          },
+        },
+        { id: "details", label: "Details", onSelect: () => openItem(item, room) },
+        {
+          id: "watched",
+          label: watched ? "Mark as unwatched" : "Mark as watched",
+          onSelect: () => {
+            const next = !watched
+            patchItem(item.imdb_id, { watched: next })
+            // Marking a title watched drops it from Continue Watching.
+            if (next) {
+              setContinueWatching((current) =>
+                current.filter((entry) => entry.imdb_id !== target.imdb_id),
+              )
+            }
+            void saveCatalogWatched(target, next)
+          },
+        },
+        {
+          id: "watchlist",
+          label: inWatchlist ? "Remove from watchlist" : "Add to watchlist",
+          onSelect: () => {
+            if (inWatchlist) {
+              setTrackingWatchlist((current) =>
+                current.filter((entry) => entry.imdb_id !== target.imdb_id),
+              )
+              void trackingRemoveFromWatchlist({
+                imdb_id: target.imdb_id,
+                media_type: target.media_type,
+                title: target.title,
+              })
+            } else {
+              setTrackingWatchlist((current) => [
+                ...current,
+                {
+                  imdb_id: target.imdb_id,
+                  media_type: target.media_type,
+                  name: target.title,
+                  year: target.year,
+                  poster_url: target.poster_url,
+                  backdrop_url: target.backdrop_url,
+                  description: null,
+                  watched: false,
+                  favorite: false,
+                },
+              ])
+              void trackingAddToWatchlist({
+                imdb_id: target.imdb_id,
+                media_type: target.media_type,
+                title: target.title,
+                year: target.year,
+              })
+            }
+          },
+        },
+        {
+          id: "favorite",
+          label: favorite ? "Unfavorite" : "Favorite",
+          onSelect: () => {
+            const next = !favorite
+            patchItem(item.imdb_id, { favorite: next })
+            void saveCatalogFavorite(target, next)
+          },
+        },
+      ]
+    },
+    [continueWatching, launch, openItem, patchItem, playContinue, watchlistIds],
   )
 
   // Deep links (Smart Hub preview tiles) mount playback directly. A `tt…` id
@@ -339,14 +467,27 @@ export default function App() {
     items: shelf.items,
   })
 
+  const movieWatchlist = trackingWatchlist.filter((item) => item.media_type === "movie")
+  const seriesWatchlist = trackingWatchlist.filter((item) => item.media_type === "series")
+
   const homeShelves: RoomShelf[] = [
-    ...catalogShelves.map(roomShelf),
-    ...(simklWatchlist.length > 0
-      ? [{ key: "simkl", title: "Simkl Watchlist", items: simklWatchlist }]
+    ...(trackingWatchlist.length > 0
+      ? [{ key: "watchlist", title: "Watchlist", items: trackingWatchlist }]
       : []),
+    ...catalogShelves.map(roomShelf),
   ]
-  const movieShelves = catalogShelves.filter((s) => s.mediaType === "movie").map(roomShelf)
-  const seriesShelves = catalogShelves.filter((s) => s.mediaType === "series").map(roomShelf)
+  const movieShelves: RoomShelf[] = [
+    ...(movieWatchlist.length > 0
+      ? [{ key: "watchlist-movies", title: "Watchlist", items: movieWatchlist }]
+      : []),
+    ...catalogShelves.filter((s) => s.mediaType === "movie").map(roomShelf),
+  ]
+  const seriesShelves: RoomShelf[] = [
+    ...(seriesWatchlist.length > 0
+      ? [{ key: "watchlist-shows", title: "Watchlist", items: seriesWatchlist }]
+      : []),
+    ...catalogShelves.filter((s) => s.mediaType === "series").map(roomShelf),
+  ]
 
   const continueMovies = continueDisplay.filter((item) => item.media_type === "movie")
   const continueSeries = continueDisplay.filter((item) => item.media_type === "series")
@@ -365,6 +506,7 @@ export default function App() {
           restoreKey={restoreKey}
           onHeroChange={setHero}
           onSelect={(item) => openItem(item, "home")}
+          cardActions={(item) => catalogActions(item, "home")}
           onRetry={reload}
           onNavigate={navigate}
         />
@@ -382,6 +524,7 @@ export default function App() {
           restoreKey={restoreKey}
           onHeroChange={setHero}
           onSelect={(item) => openItem(item, "movies")}
+          cardActions={(item) => catalogActions(item, "movies")}
           onRetry={reload}
           onNavigate={navigate}
         />
@@ -399,6 +542,7 @@ export default function App() {
           restoreKey={restoreKey}
           onHeroChange={setHero}
           onSelect={(item) => openItem(item, "shows")}
+          cardActions={(item) => catalogActions(item, "shows")}
           onRetry={reload}
           onNavigate={navigate}
         />
@@ -413,11 +557,15 @@ export default function App() {
       )}
 
       {view === "search" && (
-        <SearchView onOpen={(item) => openItem(item, "search")} onNavigate={navigate} />
+        <SearchView
+          onOpen={(item) => openItem(item, "search")}
+          cardActions={(item) => catalogActions(item, "search")}
+          onNavigate={navigate}
+        />
       )}
 
       {view === "settings" && (
-        <SettingsView onNavigate={navigate} onSimklChanged={refreshSimkl} />
+        <SettingsView onNavigate={navigate} onTrackingChanged={refreshTracking} />
       )}
 
       {view === "detail" &&

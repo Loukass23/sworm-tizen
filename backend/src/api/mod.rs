@@ -8,10 +8,10 @@ mod poster;
 mod remote;
 mod scan;
 mod settings;
-mod simkl;
 mod stream;
 mod streams;
 mod tizen;
+mod tracking;
 
 use axum::extract::Query;
 use axum::routing::{get, post};
@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/catalog/continue", get(catalog::continue_watching))
         .route("/api/v1/catalog/progress", post(catalog::progress))
         .route("/api/v1/catalog/favorite", post(catalog::favorite))
+        .route("/api/v1/catalog/watched", post(catalog::watched))
         .route("/api/v1/catalog/{media_type}/{id}", get(catalog::catalog))
         .route("/api/v1/catalog/{media_type}/{id}/meta", get(catalog::detail))
         .route("/api/v1/library", get(library::list))
@@ -38,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/series/{id}/poster", get(poster::series_poster))
         .route("/api/v1/series/{id}/backdrop", get(poster::series_backdrop))
         .route("/api/v1/media/{id}/favorite", post(favorites::set))
+        .route("/api/v1/media/{id}/watched", post(favorites::set_watched))
         .route("/api/v1/playback/progress", post(playback::upsert))
         .route("/api/v1/scan", post(scan::trigger))
         .route("/api/v1/streams/resolve", post(streams::resolve))
@@ -45,12 +47,21 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/anime/browse", get(anime::browse))
         .route("/api/v1/anime/search", get(anime::search))
         .route("/api/v1/anime/{id}", get(anime::details))
-        .route("/api/v1/simkl/status", get(simkl::status))
-        .route("/api/v1/simkl/connect", post(simkl::connect))
-        .route("/api/v1/simkl/poll", post(simkl::poll))
-        .route("/api/v1/simkl/disconnect", post(simkl::disconnect))
-        .route("/api/v1/simkl/scrobble", post(simkl::scrobble))
-        .route("/api/v1/simkl/watchlist", get(simkl::watchlist))
+        .route("/api/v1/tracking/status", get(tracking::status))
+        .route("/api/v1/tracking/connect", post(tracking::connect))
+        .route("/api/v1/tracking/poll", post(tracking::poll))
+        .route("/api/v1/tracking/disconnect", post(tracking::disconnect))
+        .route("/api/v1/tracking/scrobble", post(tracking::scrobble))
+        .route("/api/v1/tracking/watchlist", get(tracking::watchlist))
+        .route(
+            "/api/v1/tracking/watchlist/add",
+            post(tracking::watchlist_add),
+        )
+        .route(
+            "/api/v1/tracking/watchlist/remove",
+            post(tracking::watchlist_remove),
+        )
+        .route("/api/v1/tracking/watched", post(tracking::watched))
         .route("/api/v1/providers", get(settings::sources))
         .route(
             "/api/v1/settings",

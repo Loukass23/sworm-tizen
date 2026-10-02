@@ -1,5 +1,6 @@
 import type { StreamCandidate } from "@/lib/api"
 import type { ScoredStream } from "@/lib/streamScore"
+import { languageDisplayName } from "@/lib/languages"
 
 /**
  * A single row in the stream picker. Deliberately decoupled from the ranker so
@@ -27,6 +28,10 @@ export function pickableFromScored(stream: ScoredStream): PickableStream {
   )
   const audio = stream.audio?.codec
   if (audio && audio !== "Other") parts.push(audio)
+  const languages = (stream.audioLanguages ?? [])
+    .map((code) => languageDisplayName(code))
+    .filter((name, index, all) => name && all.indexOf(name) === index)
+  if (languages.length > 0) parts.push(languages.join("/"))
   const size = formatBytes(stream.size)
   if (size) parts.push(size)
   if (stream.addonName) parts.push(stream.addonName)

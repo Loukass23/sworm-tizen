@@ -6,6 +6,7 @@
 //! pipeline (`resolve_stream_url`) using the known IMDb id, with no title
 //! lookup step.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -98,7 +99,8 @@ pub async fn catalog(
     Path(CatalogPath { media_type, id }): Path<CatalogPath>,
 ) -> AppResult<Json<Value>> {
     let metas = fetch_catalog(&state, &media_type, &id).await?;
-    let items: Vec<Value> = metas.iter().map(catalog_item).collect();
+    let mut items: Vec<Value> = metas.iter().map(catalog_item).collect();
+    enrich_flags(&state, &metas, &mut items).await;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -155,7 +157,19 @@ pub async fn detail(
         .await
         .map_err(super::streams::map_provider_error)?;
 
-    Ok(Json(meta_detail(&meta)))
+    let mut detail = meta_detail(&meta);
+    let (watched, favorite) = {
+        let conn = state.db.lock().await;
+        (
+            ids_set(&conn, "catalog_watched", "AND watched = 1", std::slice::from_ref(&meta.id))
+                .contains(&meta.id),
+            ids_set(&conn, "catalog_favorites", "", std::slice::from_ref(&meta.id))
+                .contains(&meta.id),
+        )
+    };
+    detail["watched"] = json!(watched);
+    detail["favorite"] = json!(favorite);
+    Ok(Json(detail))
 }
 
 /// Shape a full [`providers::stremio::Meta`] into the client's detail payload.
@@ -232,7 +246,8 @@ pub async fn search(
     // Promote exact / prefix title matches above Cinemeta's popularity order, so
     // searching a series name surfaces the series rather than a related movie.
     metas.sort_by_key(|meta| std::cmp::Reverse(title_relevance(&meta.name, term)));
-    let items: Vec<Value> = metas.iter().map(catalog_item).collect();
+    let mut items: Vec<Value> = metas.iter().map(catalog_item).collect();
+    enrich_flags(&state, &metas, &mut items).await;
 
     Ok(Json(json!({ "items": items })))
 }
@@ -419,7 +434,26 @@ pub async fn continue_watching(
         }))
     })?;
 
-    let items: Vec<Value> = rows.collect::<Result<Vec<_>, _>>()?;
+    let mut items: Vec<Value> = rows.collect::<Result<Vec<_>, _>>()?;
+    // Continue-watching items are in-progress (never watched); a favorite flag
+    // lets the card render its heart without a second lookup.
+    let ids: Vec<String> = items
+        .iter()
+        .filter_map(|i| i.get("imdb_id").and_then(|v| v.as_str()).map(str::to_owned))
+        .collect();
+    let favorites = ids_set(&conn, "catalog_favorites", "", &ids);
+    for item in items.iter_mut() {
+        let Some(id) = item
+            .get("imdb_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        item["favorite"] = json!(favorites.contains(&id));
+        item["watched"] = json!(false);
+    }
+
     Ok(Json(json!({ "items": items })))
 }
 
@@ -469,6 +503,78 @@ pub async fn favorite(
     Ok(Json(json!({ "key": key, "favorite": input.favorite })))
 }
 
+/// `POST /api/v1/catalog/watched` — toggle a catalog item's title-level watched
+/// flag, then best-effort push the change to the tracker provider.
+#[derive(Deserialize)]
+pub struct WatchedRequest {
+    pub imdb_id: String,
+    pub media_type: String,
+    pub title: String,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    #[serde(default)]
+    pub backdrop_url: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    pub watched: bool,
+}
+
+pub async fn watched(
+    State(state): State<AppState>,
+    Json(input): Json<WatchedRequest>,
+) -> AppResult<Json<Value>> {
+    let key = providers::build_target_id(&input.imdb_id, &input.media_type, None, None);
+    {
+        let conn = state.db.lock().await;
+        conn.execute(
+            "INSERT INTO catalog_watched \
+                (key, imdb_id, media_type, title, poster_url, backdrop_url, year, watched, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             ON CONFLICT(key) DO UPDATE SET \
+                watched = excluded.watched, \
+                title = excluded.title, \
+                poster_url = COALESCE(excluded.poster_url, catalog_watched.poster_url), \
+                backdrop_url = COALESCE(excluded.backdrop_url, catalog_watched.backdrop_url), \
+                year = COALESCE(excluded.year, catalog_watched.year), \
+                updated_at = excluded.updated_at",
+            rusqlite::params![
+                key,
+                input.imdb_id,
+                input.media_type,
+                input.title,
+                input.poster_url,
+                input.backdrop_url,
+                input.year,
+                input.watched as i64,
+                crate::db::now_ms(),
+            ],
+        )?;
+        // Keep resume state coherent: marking watched clears the title (or, for
+        // a series, all of its episodes) out of Continue Watching; unwatching
+        // leaves existing positions intact so they can resurface.
+        conn.execute(
+            "UPDATE catalog_progress SET completed = ?2, updated_at = ?3 WHERE imdb_id = ?1",
+            rusqlite::params![input.imdb_id, input.watched as i64, crate::db::now_ms()],
+        )?;
+    }
+
+    // Fire-and-forget provider sync; a tracker failure never fails the request.
+    let tracker = crate::tracking::active(&state);
+    let item = crate::tracking::WatchItem {
+        imdb_id: input.imdb_id.clone(),
+        media_type: input.media_type.clone(),
+        title: input.title.clone(),
+        year: input.year,
+        season: None,
+        episode: None,
+    };
+    if let Err(message) = tracker.mark_watched(&state.db, &item, input.watched).await {
+        tracing::warn!(target: "tracking", "mark_watched: {message}");
+    }
+
+    Ok(Json(json!({ "key": key, "watched": input.watched })))
+}
+
 /// Resume position for a catalog target id, or `None` when none is stored.
 async fn catalog_resume(state: &AppState, key: &str) -> Option<Value> {
     let conn = state.db.lock().await;
@@ -493,6 +599,69 @@ async fn catalog_resume(state: &AppState, key: &str) -> Option<Value> {
             "completed": completed,
         })
     })
+}
+
+/// The set of `imdb_id`s present in `table` for the given ids (`extra_where`
+/// narrows the query, e.g. `AND watched = 1`). Indexed and parameterized, so a
+/// shelf of 30 cards costs one query per flag.
+pub(crate) fn ids_set(
+    conn: &rusqlite::Connection,
+    table: &str,
+    extra_where: &str,
+    ids: &[String],
+) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if ids.is_empty() {
+        return set;
+    }
+    let placeholders = (1..=ids.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!("SELECT imdb_id FROM {table} WHERE imdb_id IN ({placeholders}) {extra_where}");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return set;
+    };
+    if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+        r.get::<_, String>(0)
+    }) {
+        for row in rows.flatten() {
+            set.insert(row);
+        }
+    }
+    set
+}
+
+/// Attach `watched` / `favorite` flags to already-shaped catalog items.
+fn apply_flags(items: &mut [Value], watched: &HashSet<String>, favorites: &HashSet<String>) {
+    for item in items.iter_mut() {
+        let Some(id) = item
+            .get("imdb_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        item["watched"] = json!(watched.contains(&id));
+        item["favorite"] = json!(favorites.contains(&id));
+    }
+}
+
+/// Enrich a row of catalog metas with the viewer's watched/favorite flags.
+async fn enrich_flags(
+    state: &AppState,
+    metas: &[providers::stremio::Meta],
+    items: &mut [Value],
+) {
+    let ids: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
+    let (watched, favorites) = {
+        let conn = state.db.lock().await;
+        (
+            ids_set(&conn, "catalog_watched", "AND watched = 1", &ids),
+            ids_set(&conn, "catalog_favorites", "", &ids),
+        )
+    };
+    apply_flags(items, &watched, &favorites);
 }
 
 /// Shape a [`crate::providers::stremio::Meta`] into the client's catalog item.
@@ -570,5 +739,21 @@ mod tests {
         assert_eq!(value["episodes"][0]["id"], "tt0137523:1:1");
         assert_eq!(value["episodes"][0]["season"], 1);
         assert_eq!(value["episodes"][0]["title"], "Pilot");
+    }
+
+    #[test]
+    fn apply_flags_marks_watched_and_favorite_items() {
+        let mut items = vec![
+            catalog_item(&sample()),
+            json!({ "imdb_id": "tt0111161", "name": "Other" }),
+        ];
+        let watched: HashSet<String> = ["tt0137523".to_owned()].into_iter().collect();
+        let favorites: HashSet<String> = ["tt0111161".to_owned()].into_iter().collect();
+        apply_flags(&mut items, &watched, &favorites);
+
+        assert_eq!(items[0]["watched"], true);
+        assert_eq!(items[0]["favorite"], false);
+        assert_eq!(items[1]["watched"], false);
+        assert_eq!(items[1]["favorite"], true);
     }
 }

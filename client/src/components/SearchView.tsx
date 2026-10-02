@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { getCurrentFocusKey, setFocus, useBackKey, useFocusable, useScopeLayout } from "@/lib/navigation"
 import { fetchCatalogSearch, type CatalogItem } from "@/lib/api"
 import { catalogFocusKey } from "@/lib/keys"
 import { FocusableCard } from "./FocusableCard"
+import { MediaCardMenu, type CardMenuAction } from "./MediaCardMenu"
 import { RoomNav } from "./shell/RoomNav"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 
 interface SearchViewProps {
   onOpen: (item: CatalogItem) => void
+  /** Builds the long-press action menu for a result card; omit to disable it. */
+  cardActions?: (item: CatalogItem) => CardMenuAction[]
   onNavigate: (room: RoomId) => void
 }
 
@@ -44,11 +47,23 @@ const RESULT_COLS = 6
  * text input is used at runtime (an IME would be needed on-device); instead each
  * key appends to the query.
  */
-export function SearchView({ onOpen, onNavigate }: SearchViewProps) {
+export function SearchView({ onOpen, cardActions, onNavigate }: SearchViewProps) {
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<CatalogItem[]>([])
   const [searching, setSearching] = useState(false)
   const [searched, setSearched] = useState(false)
+
+  const [menuItem, setMenuItem] = useState<CatalogItem | null>(null)
+  const menuFocusRef = useRef<string | null>(null)
+  const openMenu = useCallback((item: CatalogItem) => {
+    menuFocusRef.current = catalogFocusKey(item)
+    setMenuItem(item)
+  }, [])
+  const closeMenu = useCallback(() => {
+    const key = menuFocusRef.current
+    setMenuItem(null)
+    if (key) void setFocus(key)
+  }, [])
 
   const runSearch = useCallback(async (term: string) => {
     const value = term.trim()
@@ -160,12 +175,23 @@ export function SearchView({ onOpen, onNavigate }: SearchViewProps) {
                     isLast={colIndex === row.length - 1}
                     onFocusItem={() => undefined}
                     onSelect={onOpen}
+                    onLongPress={cardActions ? openMenu : undefined}
                   />
                 ))}
               </div>
             ))}
         </div>
       </div>
+
+      {menuItem && cardActions && (
+        <MediaCardMenu
+          title={menuItem.name}
+          subtitle={menuItem.media_type === "series" ? "Series" : "Movie"}
+          posterUrl={menuItem.poster_url}
+          actions={cardActions(menuItem)}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   )
 }

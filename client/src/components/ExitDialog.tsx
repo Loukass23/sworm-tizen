@@ -2,6 +2,10 @@ import { useEffect } from "react"
 import { FocusContext, setFocus, useFocusable, useScopeLayout } from "@/lib/navigation"
 
 interface ExitDialogProps {
+  title?: string
+  message?: string
+  confirmLabel?: string
+  cancelLabel?: string
   onCancel: () => void
   onConfirm: () => void
 }
@@ -9,10 +13,19 @@ interface ExitDialogProps {
 const DIALOG_FOCUS_KEY = "exit-dialog"
 
 /**
- * TV-navigable exit confirmation. Wrapped in a `FocusContext` with
- * `isFocusBoundary` so D-pad focus is trapped inside the dialog while shown.
+ * TV-navigable confirmation dialog, wrapped in a `FocusContext` with
+ * `isFocusBoundary` so D-pad focus is trapped inside while it is shown. It is
+ * shared by the app-exit prompt and the "leave this stream?" prompt — the copy
+ * and button labels are supplied by the caller.
  */
-export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
+export function ExitDialog({
+  title = "Exit SwormHarbor?",
+  message = "Your playback progress is saved automatically.",
+  confirmLabel = "Exit",
+  cancelLabel = "Cancel",
+  onCancel,
+  onConfirm,
+}: ExitDialogProps) {
   const { ref: dialogRef } = useFocusable({
     focusKey: DIALOG_FOCUS_KEY,
     focusable: false,
@@ -32,6 +45,7 @@ export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
   })
 
   useEffect(() => {
+    // Default to Cancel so a stray Enter never confirms.
     void setFocus("exit-cancel")
   }, [])
 
@@ -39,10 +53,10 @@ export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
 
   return (
     <FocusContext.Provider value={DIALOG_FOCUS_KEY}>
-      <div ref={dialogRef} className="dialog-scrim" role="dialog" aria-modal="true" aria-label="Exit SwormHarbor">
+      <div ref={dialogRef} className="dialog-scrim" role="dialog" aria-modal="true" aria-label={title}>
         <div className="dialog">
-          <p className="dialog__title">Exit SwormHarbor?</p>
-          <p className="dialog__message">Your playback progress is saved automatically.</p>
+          <p className="dialog__title">{title}</p>
+          <p className="dialog__message">{message}</p>
           <div className="dialog__actions">
             <button
               ref={cancelRef}
@@ -51,7 +65,7 @@ export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
               className="player__btn tv-focusable"
               onClick={onCancel}
             >
-              Cancel
+              {cancelLabel}
             </button>
             <button
               ref={confirmRef}
@@ -60,7 +74,7 @@ export function ExitDialog({ onCancel, onConfirm }: ExitDialogProps) {
               className="player__btn tv-focusable"
               onClick={onConfirm}
             >
-              Exit
+              {confirmLabel}
             </button>
           </div>
         </div>

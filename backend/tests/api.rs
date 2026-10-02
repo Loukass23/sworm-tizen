@@ -483,19 +483,132 @@ async fn catalog_progress_updates_existing_key() {
 }
 
 #[tokio::test]
-async fn simkl_unconfigured_is_inert() {
+async fn catalog_watched_round_trips_and_hides_from_continue() {
     let h = harness().await;
 
-    let (status, body) = get(&h.router, "/api/v1/simkl/status").await;
+    // An in-progress movie appears in Continue Watching.
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/progress",
+        r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","position_ms":42000,"duration_ms":8100000,"completed":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+
+    // Marking it watched persists the title-level flag...
+    let (status, body) = post_json(
+        &h.router,
+        "/api/v1/catalog/watched",
+        r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","watched":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["watched"], true);
+
+    // ...and drops it from Continue Watching.
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 0);
+
+    // Unwatching restores the in-progress entry.
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/watched",
+        r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","watched":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn catalog_watched_marking_a_series_clears_its_episodes() {
+    let h = harness().await;
+
+    for (season, episode) in [(1, 1), (1, 2)] {
+        let body = format!(
+            r#"{{"imdb_id":"tt0903747","media_type":"series","title":"Breaking Bad","season":{season},"episode":{episode},"position_ms":90000,"completed":false}}"#
+        );
+        let (status, _) = post_json(&h.router, "/api/v1/catalog/progress", &body).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 2);
+
+    let (status, _) = post_json(
+        &h.router,
+        "/api/v1/catalog/watched",
+        r#"{"imdb_id":"tt0903747","media_type":"series","title":"Breaking Bad","watched":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, body) = get(&h.router, "/api/v1/catalog/continue").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn media_watched_toggles_completion() {
+    let h = harness().await;
+    let movies = h.media.path().join("Movies");
+    std::fs::create_dir_all(&movies).unwrap();
+    std::fs::write(movies.join("Foo (2020).mp4"), b"x").unwrap();
+    scanner::scan(&h.db, &h.config).await.unwrap();
+
+    let (status, body) = post_json(&h.router, "/api/v1/media/1/watched", r#"{"watched":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["watched"], true);
+
+    let (_, body) = get(&h.router, "/api/v1/media/1").await;
+    let d: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(d["watched"], true);
+    assert_eq!(d["resume"]["completed"], true);
+
+    // It now shows up under the completed filter.
+    let (_, body) = get(&h.router, "/api/v1/library?progress=completed").await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["total"], 1);
+
+    let (status, _) = post_json(&h.router, "/api/v1/media/1/watched", r#"{"watched":false}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get(&h.router, "/api/v1/media/1").await;
+    let d: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(d["watched"], false);
+}
+
+#[tokio::test]
+async fn media_watched_unknown_id_returns_404() {
+    let h = harness().await;
+    let (status, _) = post_json(&h.router, "/api/v1/media/999/watched", r#"{"watched":true}"#).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn tracking_unconfigured_is_inert() {
+    let h = harness().await;
+
+    let (status, body) = get(&h.router, "/api/v1/tracking/status").await;
     assert_eq!(status, StatusCode::OK);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["configured"], false);
     assert_eq!(v["connected"], false);
+    assert_eq!(v["provider"], "simkl");
 
     // Scrobble is a silent no-op (no token, no client id).
     let (status, body) = post_json(
         &h.router,
-        "/api/v1/simkl/scrobble",
+        "/api/v1/tracking/scrobble",
         r#"{"action":"start","imdb_id":"tt0133093","media_type":"movie","position_ms":1000}"#,
     )
     .await;
@@ -504,14 +617,29 @@ async fn simkl_unconfigured_is_inert() {
     assert_eq!(v["skipped"], true);
 
     // Connect requires a client id.
-    let (status, _) = post_json(&h.router, "/api/v1/simkl/connect", "{}").await;
+    let (status, _) = post_json(&h.router, "/api/v1/tracking/connect", "{}").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // Watchlist returns empty when unconfigured.
-    let (status, body) = get(&h.router, "/api/v1/simkl/watchlist").await;
+    let (status, body) = get(&h.router, "/api/v1/tracking/watchlist").await;
     assert_eq!(status, StatusCode::OK);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["items"].as_array().unwrap().len(), 0);
+
+    // Watchlist/watched mutations are inert no-ops when unconfigured.
+    for route in [
+        "/api/v1/tracking/watchlist/add",
+        "/api/v1/tracking/watchlist/remove",
+        "/api/v1/tracking/watched",
+    ] {
+        let body = if route.ends_with("/watched") {
+            r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix","watched":true}"#
+        } else {
+            r#"{"imdb_id":"tt0133093","media_type":"movie","title":"The Matrix"}"#
+        };
+        let (status, _) = post_json(&h.router, route, body).await;
+        assert_eq!(status, StatusCode::OK, "route {route}");
+    }
 }
 
 #[tokio::test]

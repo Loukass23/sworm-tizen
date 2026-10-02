@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest"
-import { act, render, screen } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { FocusableCard } from "./FocusableCard"
 import { setFocus } from "@/lib/navigation"
 import { catalogFocusKey } from "@/lib/keys"
@@ -99,5 +99,76 @@ describe("FocusableCard", () => {
 
     // Only the row-a copy lights up; without row scoping both would.
     expect(container.querySelectorAll('.card[data-focused="true"]')).toHaveLength(1)
+  })
+
+  it("shows the watched tick and favorite heart when set", () => {
+    const { container } = render(
+      <FocusableCard
+        item={item({ watched: true, favorite: true })}
+        index={0}
+        isFirst
+        isLast
+        onFocusItem={vi.fn()}
+        onSelect={noop}
+      />,
+    )
+    expect(container.querySelector(".card__watched")).not.toBeNull()
+    expect(container.querySelector(".card__favorite")).not.toBeNull()
+  })
+
+  it("omits the marks when the item is neither watched nor favorited", () => {
+    const { container } = render(
+      <FocusableCard
+        item={item()}
+        index={0}
+        isFirst
+        isLast
+        onFocusItem={vi.fn()}
+        onSelect={noop}
+      />,
+    )
+    expect(container.querySelector(".card__watched")).toBeNull()
+    expect(container.querySelector(".card__favorite")).toBeNull()
+  })
+})
+
+describe("FocusableCard long press", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("selects on a short press and opens the menu on a hold", () => {
+    vi.useFakeTimers()
+    const onSelect = vi.fn()
+    const onLongPress = vi.fn()
+    render(
+      <FocusableCard
+        item={item()}
+        index={0}
+        isFirst
+        isLast
+        onFocusItem={vi.fn()}
+        onSelect={onSelect}
+        onLongPress={onLongPress}
+      />,
+    )
+    act(() => {
+      setFocus(catalogFocusKey(item()))
+    })
+
+    // Short press: keydown + keyup before the hold threshold selects.
+    fireEvent.keyDown(window, { key: "Enter" })
+    fireEvent.keyUp(window, { key: "Enter" })
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onLongPress).not.toHaveBeenCalled()
+
+    // Held press: the timer fires the menu, and the release does not select.
+    fireEvent.keyDown(window, { key: "Enter" })
+    act(() => {
+      vi.advanceTimersByTime(600)
+    })
+    expect(onLongPress).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(window, { key: "Enter" })
+    expect(onSelect).toHaveBeenCalledTimes(1)
   })
 })

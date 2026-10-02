@@ -40,12 +40,15 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 
 - `GET /library` — paginated feeds with sorting/filtering (kind, series, progress, favorites, search).
 - `GET /media/:id`, `GET /series/:id` — details + seasons/episodes + resume position.
-- `POST /playback/progress`, `POST /media/:id/favorite`, `POST /scan`.
+- `POST /playback/progress`, `POST /media/:id/favorite`, `POST /media/:id/watched`, `POST /scan`.
 - `GET /catalogs`, `GET /catalog/{type}/{id}`, `GET /catalog/{type}/{id}/meta` — Cinemeta catalog rows and series meta (episode list).
 - `GET /catalog/search?q=` — free-text title search across movies and series (exact-title ranked).
 - `POST /catalog/stream` — resolve a catalog item (by IMDb id) to a playable direct URL.
 - `POST /streams/candidates` — the ranked candidate list for a target (powers the player's stream picker).
 - `GET /providers` — configured stream sources (addon hosts + TorBox state) for the Settings room.
+- `GET /tracking/status`, `POST /tracking/connect` / `poll` / `disconnect` — provider-agnostic tracker device-code OAuth. Tokens are stored server-side; the TV never sees them.
+- `GET /tracking/watchlist`, `POST /tracking/watchlist/add` / `remove`, `POST /tracking/watched` — watchlist and watched-history sync (Simkl today, behind a `TrackingProvider` trait).
+- `POST /catalog/watched`, `POST /catalog/favorite` — title-level watched / favorite flags for catalog items (keyed by IMDb id).
 - `GET`/`PUT /settings` — synced client preferences (theme preset, key bindings); the self-hosted sync point every device pointing at the server shares.
 - `POST /remote/room` + `GET /api/remote` (WebSocket) + `GET /remote` — companion phone remote: pairing room, host↔client command/snapshot relay, and the phone page.
 - `GET /anime/browse`, `GET /anime/search?q=`, `GET /anime/{id}` — Jikan anime rails, search, and cached metadata.
@@ -57,8 +60,9 @@ A self-hosted media platform built on a **thin client / thick server** model (KR
 - Harbor-style room shell: a shared top dock (Home / Movies / Shows / Anime / Library / Search / Settings) rendered as the first row of every room's navigation grid, so the D-pad moves from the dock straight into the content. Each browse room has a cinematic hero backdrop.
 - Catalog-first rooms: Popular / New / Featured rows for Movies and Series, sourced from Cinemeta and rendered as virtualized, transform-panned shelves.
 - Detail views for movies and series with rating / runtime / genre chips, cast, and a Play action (movies open their detail instead of auto-playing).
+- **Action menus:** hold the D-pad **OK**/**Enter** on any media card (catalog, search, library, anime) to open a Stremio-style context menu — Play/Resume, Details, Mark watched/unwatched, Add/remove watchlist, and Favorite/unfavorite. A **watched tick** and a favorite heart render on the card itself.
 - Anime room: Jikan-backed browse rails (top airing / most popular / most favourited / top movies) plus the local anime library. Jikan items open an anime detail and resolve their stream by title through the provider pipeline; local items play directly.
-- Settings room: read-only sources, Simkl tracking connection, a library rescan, the Harbor theme picker, the settings-sync status, and the phone-remote pairing code.
+- Settings room: read-only sources, the tracker connection (Simkl), a library rescan, the Harbor theme picker, the settings-sync status, and the phone-remote pairing code.
 - Search screen with an on-screen keyboard (no IME needed); the Library room is scanner-backed.
 - Custom index-based spatial navigation (measurement-free, rAF-batched) with memoized shelves/cards so a hero change never reconciles the grid.
 
@@ -135,6 +139,7 @@ Open `http://localhost:5173`. Navigation is D-pad based: arrow keys move focus, 
 | `RUST_LOG`                    | `info`                  | Log filter                                                      |
 | `STREMIO_ADDONS`              | —                       | Comma-separated Stremio addon base URLs                         |
 | `TORBOX_API_KEY`              | —                       | TorBox API key (also storable in `provider_settings`)           |
+| `SIMKL_CLIENT_ID`             | —                       | Simkl OAuth client id; enables watchlist + scrobble sync        |
 | `SWORMHARBOR_SERVER_IP`       | `127.0.0.1`             | (Tizen build) replaces `YOUR_SERVER_IP` in `config.xml`         |
 
 ---

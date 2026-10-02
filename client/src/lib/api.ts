@@ -22,6 +22,8 @@ export interface MediaSummary {
   episode_number: number | null
   added_at: number
   favorite: boolean
+  /** Title-level watched flag (derived from completed playback). */
+  watched: boolean
   progress: Progress | null
 }
 
@@ -57,6 +59,8 @@ export interface MediaDetail {
   added_at: number
   updated_at: number
   favorite: boolean
+  /** Title-level watched flag (derived from completed playback). */
+  watched: boolean
   resume: Progress | null
 }
 
@@ -237,6 +241,10 @@ export interface CatalogItem {
   rating?: number | null
   /** Genre labels for the card / detail badges. */
   genres?: string[]
+  /** Title-level watched flag (present on catalog/search/continue rows). */
+  watched?: boolean
+  /** Local favorite flag (present on catalog/search/continue rows). */
+  favorite?: boolean
 }
 
 /** A single episode in a series' meta. `id` is the stream target (`tt…:S:E`). */
@@ -413,23 +421,25 @@ export async function saveCatalogProgress(
 }
 
 // ---------------------------------------------------------------------------
-// Simkl tracking
+// Tracking (watchlist + scrobble sync)
 // ---------------------------------------------------------------------------
 
-export interface SimklStatus {
+export interface TrackingStatus {
+  provider: string
+  label: string
   configured: boolean
   connected: boolean
   user: string | null
 }
 
-export interface SimklPin {
+export interface TrackingPin {
   user_code: string
   verification_url: string
   expires_in: number
   interval: number
 }
 
-export interface SimklWatchlistItem {
+export interface TrackingWatchlistItem {
   imdb_id: string
   media_type: "movie" | "series"
   name: string
@@ -447,46 +457,143 @@ export interface ScrobbleInput {
   completed: boolean
 }
 
-export function fetchSimklStatus(): Promise<SimklStatus> {
-  return requestWithRetry<SimklStatus>(`${BASE_URL}/api/v1/simkl/status`)
+/** Identity for a tracker watchlist / watched mutation. */
+export interface TrackingItem {
+  imdb_id: string
+  media_type: "movie" | "series"
+  title: string
+  year?: number | null
+  season?: number | null
+  episode?: number | null
 }
 
-export function simklConnect(): Promise<SimklPin> {
-  return requestPost<SimklPin>(`${BASE_URL}/api/v1/simkl/connect`, {})
+export function fetchTrackingStatus(): Promise<TrackingStatus> {
+  return requestWithRetry<TrackingStatus>(`${BASE_URL}/api/v1/tracking/status`)
 }
 
-export function simklPoll(): Promise<{ connected: boolean; pending?: boolean }> {
+export function trackingConnect(): Promise<TrackingPin> {
+  return requestPost<TrackingPin>(`${BASE_URL}/api/v1/tracking/connect`, {})
+}
+
+export function trackingPoll(): Promise<{ connected: boolean; pending?: boolean }> {
   return requestPost<{ connected: boolean; pending?: boolean }>(
-    `${BASE_URL}/api/v1/simkl/poll`,
+    `${BASE_URL}/api/v1/tracking/poll`,
     {},
   )
 }
 
-export async function simklDisconnect(): Promise<void> {
+export async function trackingDisconnect(): Promise<void> {
   try {
-    await requestPost(`${BASE_URL}/api/v1/simkl/disconnect`, {})
+    await requestPost(`${BASE_URL}/api/v1/tracking/disconnect`, {})
   } catch {
     // best-effort
   }
 }
 
 /** Fire-and-forget scrobble; never blocks or disturbs playback. */
-export async function simklScrobble(input: ScrobbleInput): Promise<void> {
+export async function trackingScrobble(input: ScrobbleInput): Promise<void> {
   try {
-    await requestPost(`${BASE_URL}/api/v1/simkl/scrobble`, input)
+    await requestPost(`${BASE_URL}/api/v1/tracking/scrobble`, input)
   } catch {
     // offline / disconnected — ignore
   }
 }
 
-export async function fetchSimklWatchlist(limit = 50): Promise<SimklWatchlistItem[]> {
+export async function fetchTrackingWatchlist(limit = 50): Promise<TrackingWatchlistItem[]> {
   try {
-    const page = await requestWithRetry<{ items: SimklWatchlistItem[] }>(
-      `${BASE_URL}/api/v1/simkl/watchlist?limit=${limit}`,
+    const page = await requestWithRetry<{ items: TrackingWatchlistItem[] }>(
+      `${BASE_URL}/api/v1/tracking/watchlist?limit=${limit}`,
     )
     return page.items
   } catch {
     return []
+  }
+}
+
+/** Add an item to the tracker watchlist. Fire-and-forget. */
+export async function trackingAddToWatchlist(item: TrackingItem): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/tracking/watchlist/add`, item)
+  } catch {
+    // offline / disconnected — ignore
+  }
+}
+
+/** Remove an item from the tracker watchlist. Fire-and-forget. */
+export async function trackingRemoveFromWatchlist(item: TrackingItem): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/tracking/watchlist/remove`, item)
+  } catch {
+    // offline / disconnected — ignore
+  }
+}
+
+/** Push a watched / unwatched transition to the tracker. Fire-and-forget. */
+export async function trackingMarkWatched(item: TrackingItem, watched: boolean): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/tracking/watched`, { ...item, watched })
+  } catch {
+    // offline / disconnected — ignore
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Watched / favorite (local state)
+// ---------------------------------------------------------------------------
+
+/** Catalog identity for a watched/favorite mutation. */
+export interface CatalogToggleTarget {
+  imdb_id: string
+  media_type: "movie" | "series"
+  title: string
+  poster_url?: string | null
+  backdrop_url?: string | null
+  year?: number | null
+}
+
+/**
+ * Set a catalog item's title-level watched flag. The backend also pushes the
+ * change to the tracker provider and removes the title (and, for a series, its
+ * episodes) from Continue Watching. Fire-and-forget.
+ */
+export async function saveCatalogWatched(
+  target: CatalogToggleTarget,
+  watched: boolean,
+): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/catalog/watched`, { ...target, watched })
+  } catch {
+    // offline / server down — best-effort
+  }
+}
+
+/** Toggle a catalog item's favorite flag. Fire-and-forget. */
+export async function saveCatalogFavorite(
+  target: CatalogToggleTarget,
+  favorite: boolean,
+): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/catalog/favorite`, { ...target, favorite })
+  } catch {
+    // best-effort
+  }
+}
+
+/** Set a local library item's watched flag. Fire-and-forget. */
+export async function saveMediaWatched(mediaId: number, watched: boolean): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/media/${mediaId}/watched`, { watched })
+  } catch {
+    // best-effort
+  }
+}
+
+/** Toggle a local library item's favorite flag. Fire-and-forget. */
+export async function saveMediaFavorite(mediaId: number, favorite: boolean): Promise<void> {
+  try {
+    await requestPost(`${BASE_URL}/api/v1/media/${mediaId}/favorite`, { favorite })
+  } catch {
+    // best-effort
   }
 }
 
@@ -504,6 +611,8 @@ export interface AnimeItem {
   episodes: number | null
   status: string | null
   year: number | null
+  /** Local favorite flag (keyed `mal-<external_id>`). */
+  favorite?: boolean
 }
 
 /** A named rail of anime for the Anime room. */
@@ -533,6 +642,7 @@ export function animeToCatalogItem(item: AnimeItem): CatalogItem {
     poster_url: item.poster_url,
     backdrop_url: item.poster_url,
     description: item.synopsis,
+    favorite: item.favorite ?? false,
   }
 }
 

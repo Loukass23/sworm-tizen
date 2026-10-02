@@ -169,11 +169,75 @@ pub async fn detail(
     };
     detail["watched"] = json!(watched);
     detail["favorite"] = json!(favorite);
+
+    // Enrich with TMDB if configured
+    if let Some(tmdb) = providers::tmdb::get_tmdb_client(&state).await {
+        if let Some((kind, tmdb_id)) = tmdb.find_by_imdb(&meta.id).await {
+            let tmdb_data = if kind == "tv" || media_type == "series" {
+                tmdb.tv_detail(tmdb_id).await
+            } else {
+                tmdb.movie_detail(tmdb_id).await
+            };
+
+            if let Some(tmdb_val) = tmdb_data {
+                if let Some(vote) = tmdb_val.get("vote_average").and_then(|v| v.as_f64()) {
+                    if vote > 0.0 {
+                        detail["tmdb_rating"] = json!(vote);
+                    }
+                }
+                if let Some(cast_arr) = tmdb_val
+                    .get("credits")
+                    .and_then(|c| c.get("cast"))
+                    .and_then(|a| a.as_array())
+                {
+                    let rich_cast: Vec<Value> = cast_arr
+                        .iter()
+                        .take(12)
+                        .map(|m| {
+                            json!({
+                                "id": m.get("id").and_then(|i| i.as_u64()),
+                                "name": m.get("name").and_then(|n| n.as_str()).unwrap_or_default(),
+                                "character": m.get("character").and_then(|c| c.as_str()).unwrap_or_default(),
+                                "profile_url": m.get("profile_path").and_then(|p| p.as_str()).map(|p| format!("https://image.tmdb.org/t/p/w185{p}")),
+                            })
+                        })
+                        .collect();
+                    if !rich_cast.is_empty() {
+                        detail["rich_cast"] = json!(rich_cast);
+                    }
+                }
+            }
+        }
+    }
+
+    // Enrich series with TVDB if configured
+    if media_type == "series" {
+        if let Some(tvdb) = providers::tvdb::get_tvdb_client(&state).await {
+            if let Some(tvdb_id) = tvdb.search_series(&meta.name).await {
+                if let Some(tvdb_eps) = tvdb.episodes_aired(tvdb_id).await {
+                    detail["tvdb_episodes"] = json!(tvdb_eps);
+                }
+            }
+        }
+    }
+
     Ok(Json(detail))
 }
 
+pub(crate) async fn fetch_meta(
+    state: &AppState,
+    media_type: &str,
+    id: &str,
+) -> AppResult<providers::stremio::Meta> {
+    let addon = meta_addon(state);
+    addon
+        .meta(media_type, id)
+        .await
+        .map_err(super::streams::map_provider_error)
+}
+
 /// Shape a full [`providers::stremio::Meta`] into the client's detail payload.
-fn meta_detail(meta: &providers::stremio::Meta) -> Value {
+pub(crate) fn meta_detail(meta: &providers::stremio::Meta) -> Value {
     let episodes: Vec<Value> = meta
         .videos
         .iter()

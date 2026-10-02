@@ -77,7 +77,7 @@ describe("App catalog routing", () => {
     fireEvent.keyUp(window, { key: "Enter" })
 
     expect(await screen.findByRole("button", { name: "Play" })).toBeInTheDocument()
-    expect(screen.getByText("★ 8.8")).toBeInTheDocument()
+    expect(screen.getByText("8.8")).toBeInTheDocument()
     // Selecting only opens the detail; the stream is not resolved until Play.
     expect(resolveCatalogStream).not.toHaveBeenCalled()
   })

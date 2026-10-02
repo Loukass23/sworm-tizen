@@ -22,6 +22,9 @@ export type RemoteCommand =
   | { action: "seek"; positionSec: number }
   | { action: "nav"; key: RemoteNavKey }
   | { action: "openSearch" }
+  | { action: "openSettings" }
+  | { action: "openLibrary" }
+  | { action: "playTitle"; imdbId: string; mediaType?: "movie" | "series"; title?: string }
   | { action: "ping" }
 
 export interface RemoteSnapshot {

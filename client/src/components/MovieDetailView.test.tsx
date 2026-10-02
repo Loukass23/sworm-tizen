@@ -44,7 +44,8 @@ describe("MovieDetailView", () => {
     render(<MovieDetailView item={item} onPlay={vi.fn()} onBack={vi.fn()} />)
 
     expect(await screen.findByText("Fight Club")).toBeInTheDocument()
-    expect(screen.getByText("★ 8.8")).toBeInTheDocument()
+    expect(screen.getByText("8.8")).toBeInTheDocument()
+    expect(screen.getByText("IMDb")).toBeInTheDocument()
     expect(screen.getByText("139 min")).toBeInTheDocument()
     expect(screen.getByText("Drama")).toBeInTheDocument()
     expect(screen.getByText("Thriller")).toBeInTheDocument()

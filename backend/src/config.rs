@@ -22,6 +22,16 @@ pub struct Config {
     pub public_url: Option<String>,
     /// Simkl OAuth application client id. When absent, tracking is disabled.
     pub simkl_client_id: Option<String>,
+    /// Optional TMDB API v3 key.
+    pub tmdb_api_key: Option<String>,
+    /// Optional TVDB API key.
+    pub tvdb_api_key: Option<String>,
+    /// Optional Fanart.tv API key.
+    pub fanart_api_key: Option<String>,
+    /// Optional OMDb API key.
+    pub omdb_api_key: Option<String>,
+    /// Optional Anilist OAuth client id.
+    pub anilist_client_id: Option<String>,
 }
 
 use std::collections::HashMap;
@@ -59,6 +69,11 @@ impl Config {
             }),
             public_url: get("SWORMHARBOR_PUBLIC_URL").filter(|v| !v.trim().is_empty()),
             simkl_client_id: get("SIMKL_CLIENT_ID").filter(|v| !v.trim().is_empty()),
+            tmdb_api_key: get("TMDB_API_KEY").filter(|v| !v.trim().is_empty()),
+            tvdb_api_key: get("TVDB_API_KEY").filter(|v| !v.trim().is_empty()),
+            fanart_api_key: get("FANART_API_KEY").filter(|v| !v.trim().is_empty()),
+            omdb_api_key: get("OMDB_API_KEY").filter(|v| !v.trim().is_empty()),
+            anilist_client_id: get("ANILIST_CLIENT_ID").filter(|v| !v.trim().is_empty()),
         }
     }
 }

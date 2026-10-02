@@ -9,8 +9,10 @@
 //! deliberately provider-agnostic so Trakt (or others) can be added later
 //! without touching the HTTP surface.
 
+pub mod anilist;
 pub mod simkl;
 
+pub use anilist::AnilistTracker;
 pub use simkl::Simkl;
 
 use async_trait::async_trait;
@@ -92,13 +94,39 @@ pub trait TrackingProvider: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// The active tracker. Simkl is the only implementation today, so this always
-/// returns Simkl; it reports `configured() == false` when no client id is set.
+/// The active tracker. Defaults to Simkl.
 pub fn active(state: &crate::AppState) -> std::sync::Arc<dyn TrackingProvider> {
     std::sync::Arc::new(Simkl::new(
         state.http.clone(),
         state.config.simkl_client_id.clone(),
     ))
+}
+
+pub fn all_providers(state: &crate::AppState) -> Vec<std::sync::Arc<dyn TrackingProvider>> {
+    vec![
+        std::sync::Arc::new(Simkl::new(
+            state.http.clone(),
+            state.config.simkl_client_id.clone(),
+        )),
+        std::sync::Arc::new(AnilistTracker::new(
+            state.http.clone(),
+            state.config.anilist_client_id.clone(),
+        )),
+    ]
+}
+
+pub fn provider_for(state: &crate::AppState, media_type: &str, imdb_id: &str) -> std::sync::Arc<dyn TrackingProvider> {
+    if media_type == "anime" || imdb_id.starts_with("mal-") || imdb_id.starts_with("mal:") {
+        std::sync::Arc::new(AnilistTracker::new(
+            state.http.clone(),
+            state.config.anilist_client_id.clone(),
+        ))
+    } else {
+        std::sync::Arc::new(Simkl::new(
+            state.http.clone(),
+            state.config.simkl_client_id.clone(),
+        ))
+    }
 }
 
 // ---------------------------------------------------------------------------

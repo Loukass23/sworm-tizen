@@ -9,6 +9,7 @@ import {
   type Playable,
 } from "@/lib/api"
 import { Artwork } from "./Artwork"
+import { RatingBadge } from "./RatingBadge"
 
 interface SeriesDetailViewProps {
   item: CatalogItem
@@ -147,7 +148,10 @@ export function SeriesDetailView({ item, onPlay, onBack }: SeriesDetailViewProps
       <div className="detail__content">
         <h1 className="detail__title">{item.name}</h1>
         <div className="detail__badges">
-          {rating != null && <span className="badge badge--rating">★ {rating.toFixed(1)}</span>}
+          {rating != null && <RatingBadge source="imdb" value={rating} />}
+          {detail?.tmdb_rating != null && (
+            <RatingBadge source="tmdb" value={detail.tmdb_rating} />
+          )}
           {item.year != null && <span className="badge">{item.year}</span>}
           <span className="badge">Series</span>
           {detail?.runtime && <span className="badge">{detail.runtime}</span>}
@@ -159,12 +163,32 @@ export function SeriesDetailView({ item, onPlay, onBack }: SeriesDetailViewProps
           {detail && <span className="badge">{detail.episodes.length} episodes</span>}
         </div>
         {item.description && <p className="detail__overview">{item.description}</p>}
-        {detail?.cast && detail.cast.length > 0 && (
+        {detail?.rich_cast && detail.rich_cast.length > 0 ? (
+          <div className="detail__cast-strip" aria-label="Cast">
+            {detail.rich_cast.map((member) => (
+              <div key={member.id ?? member.name} className="detail__cast-card">
+                {member.profile_url ? (
+                  <img
+                    src={member.profile_url}
+                    alt={member.name}
+                    className="detail__cast-photo"
+                  />
+                ) : (
+                  <div className="detail__cast-photo" />
+                )}
+                <span className="detail__cast-name">{member.name}</span>
+                {member.character && (
+                  <span className="detail__cast-role">{member.character}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : detail?.cast && detail.cast.length > 0 ? (
           <p className="detail__cast">
             <span className="detail__cast-label">Cast</span>
             {detail.cast.slice(0, 8).join(", ")}
           </p>
-        )}
+        ) : null}
 
         {loading && <p className="detail__status">Loading episodes…</p>}
         {error && <p className="detail__status">Could not load episodes for this series.</p>}

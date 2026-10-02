@@ -6,17 +6,21 @@ import { useSyncStatus, type SyncStatus } from "@/lib/settingsSync"
 import { RoomNav } from "./shell/RoomNav"
 import { ROOM_NAV_KEYS, roomNavKey, type RoomId } from "@/lib/rooms"
 import {
+  detectHarborBackups,
   fetchProviders,
   fetchTrackingStatus,
+  importHarborBackup,
   remotePageUrl,
   trackingConnect,
   trackingDisconnect,
   trackingPoll,
   triggerScan,
+  type HarborDetectedFile,
   type ProvidersInfo,
   type TrackingStatus,
 } from "@/lib/api"
 import { getRemoteCode, useRemoteStatus } from "@/lib/remoteHost"
+import { generateQrDataUrl } from "@/lib/qrcode"
 
 interface SettingsViewProps {
   onNavigate: (room: RoomId) => void
@@ -27,6 +31,7 @@ interface SettingsViewProps {
 const SIMKL_KEY = "settings-simkl"
 const SCAN_KEY = "settings-scan"
 const THEME_KEY = "theme"
+const HARBOR_BACKUP_PREFIX = "settings-harbor-file-"
 
 /** Focus keys for the theme picker, in preset order. */
 const THEME_FOCUS_KEYS = THEME_PRESETS.map((preset) => `theme-${preset.id}`)
@@ -68,25 +73,39 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
   const [error, setError] = useState<string | null>(null)
   const [scanMessage, setScanMessage] = useState<string | null>(null)
 
+  // Harbor backup & phone QR states
+  const [qrDataUrl, setQrDataUrl] = useState<string>("")
+  const [backupFiles, setBackupFiles] = useState<HarborDetectedFile[]>([])
+  const [backupMessage, setBackupMessage] = useState<string | null>(null)
+  const [importing, setImporting] = useState(false)
+
   const refresh = useCallback(async () => {
-    const [providersResult, statusResult] = await Promise.allSettled([
+    const [providersResult, statusResult, backupsResult] = await Promise.allSettled([
       fetchProviders(),
       fetchTrackingStatus(),
+      detectHarborBackups(),
     ])
     setProviders(providersResult.status === "fulfilled" ? providersResult.value : null)
     setStatus(statusResult.status === "fulfilled" ? statusResult.value : null)
+    if (backupsResult.status === "fulfilled") {
+      setBackupFiles(backupsResult.value.files)
+    }
   }, [])
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const [providersResult, statusResult] = await Promise.allSettled([
+      const [providersResult, statusResult, backupsResult] = await Promise.allSettled([
         fetchProviders(),
         fetchTrackingStatus(),
+        detectHarborBackups(),
       ])
       if (cancelled) return
       setProviders(providersResult.status === "fulfilled" ? providersResult.value : null)
       setStatus(statusResult.status === "fulfilled" ? statusResult.value : null)
+      if (backupsResult.status === "fulfilled") {
+        setBackupFiles(backupsResult.value.files)
+      }
     })()
     return () => {
       cancelled = true
@@ -96,13 +115,33 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
   const activeTheme = useSetting(THEME_KEY, DEFAULT_THEME_ID)
   const sync = useSyncStatus()
   const remoteStatus = useRemoteStatus()
-  // Capture the initial preset so focus lands on the active theme on mount
-  // without a later preset change yanking focus back from wherever it is.
+  const remoteCode = getRemoteCode()
+
+  // Generate QR code data URL whenever remote code is available
+  useEffect(() => {
+    if (!remoteCode) return
+    let cancelled = false
+    const url = `${remotePageUrl()}?code=${encodeURIComponent(remoteCode)}`
+    void generateQrDataUrl(url, 200).then((dataUrl) => {
+      if (!cancelled) setQrDataUrl(dataUrl)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [remoteCode])
+
   const [initialTheme] = useState(activeTheme)
+
+  const backupKeys = backupFiles.map((_, i) => `${HARBOR_BACKUP_PREFIX}${i}`)
 
   useScopeLayout("root", {
     mode: "grid",
-    rows: [ROOM_NAV_KEYS, [SIMKL_KEY, SCAN_KEY], ...THEME_ROWS],
+    rows: [
+      ROOM_NAV_KEYS,
+      [SIMKL_KEY, SCAN_KEY],
+      ...(backupKeys.length > 0 ? [backupKeys] : []),
+      ...THEME_ROWS,
+    ],
   })
   useEffect(() => {
     void setFocus(`theme-${initialTheme}`)
@@ -151,6 +190,30 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
       setBusy(false)
     }
   }, [connected, pin, refresh, onTrackingChanged])
+
+  const handleImportBackup = useCallback(
+    async (filename?: string) => {
+      setImporting(true)
+      setBackupMessage("Importing Harbor backup…")
+      try {
+        const res = await importHarborBackup({ filename: filename ?? null })
+        if (res.success) {
+          setBackupMessage(
+            `Imported: ${res.imported.settings} settings, ${res.imported.addons} addons, ${res.imported.favorites} favorites, ${res.imported.resume} resume.`,
+          )
+          await refresh()
+          onTrackingChanged?.()
+        } else {
+          setBackupMessage("Import failed.")
+        }
+      } catch {
+        setBackupMessage("Error importing backup.")
+      } finally {
+        setImporting(false)
+      }
+    },
+    [refresh, onTrackingChanged],
+  )
 
   const rescan = useCallback(async () => {
     setScanMessage("Scanning…")
@@ -219,6 +282,33 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
           {scanMessage && <p className="settings__hint">{scanMessage}</p>}
         </section>
 
+        <section className="settings__section" aria-label="Harbor Backup">
+          <h2 className="settings__section-title">Harbor Backup</h2>
+          {backupFiles.length > 0 ? (
+            <>
+              <p className="settings__hint">
+                Found {backupFiles.length} Harbor backup file(s). Import to restore addons,
+                favorites, and watch progress.
+              </p>
+              <div className="settings__actions">
+                {backupFiles.map((file, idx) => (
+                  <ActionButton
+                    key={file.name}
+                    focusKey={`${HARBOR_BACKUP_PREFIX}${idx}`}
+                    label={importing ? "Importing…" : `Import ${file.name}`}
+                    onSelect={() => handleImportBackup(file.name)}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="settings__hint">
+              No <code>.harbx</code> backup detected in <code>harbor-backup/</code>.
+            </p>
+          )}
+          {backupMessage && <p className="settings__hint">{backupMessage}</p>}
+        </section>
+
         <section className="settings__section" aria-label="Appearance">
           <h2 className="settings__section-title">Appearance</h2>
           <p className="settings__hint">
@@ -238,19 +328,30 @@ export function SettingsView({ onNavigate, onTrackingChanged }: SettingsViewProp
 
         <section className="settings__section" aria-label="Remote">
           <h2 className="settings__section-title">Phone remote</h2>
-          <p className="settings__hint">
-            Open the remote on your phone and enter this code for this TV.
-          </p>
-          {getRemoteCode() ? (
-            <p className="settings__code">{getRemoteCode()}</p>
+          {remoteCode ? (
+            <div className="settings__remote-pair">
+              {qrDataUrl && (
+                <img
+                  className="settings__qr"
+                  src={qrDataUrl}
+                  alt={`QR code to pair remote with code ${remoteCode}`}
+                  width={200}
+                  height={200}
+                />
+              )}
+              <div className="settings__remote-info">
+                <p className="settings__hint">
+                  Scan the QR code with your phone camera, or open
+                  <span className="simkl__url"> {remotePageUrl()}</span>
+                </p>
+                <p className="settings__code">{remoteCode}</p>
+              </div>
+            </div>
           ) : (
             <p className="settings__status">
               {remoteStatus === "error" ? "Remote unavailable." : "Starting the remote…"}
             </p>
           )}
-          <p className="settings__hint">
-            Open <span className="simkl__url">{remotePageUrl()}</span>
-          </p>
         </section>
 
         <section className="settings__section" aria-label="About">

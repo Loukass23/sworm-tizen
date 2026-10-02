@@ -171,6 +171,50 @@ CREATE TABLE IF NOT EXISTS catalog_watched (
 );
 
 CREATE INDEX IF NOT EXISTS idx_catalog_watched_imdb ON catalog_watched(imdb_id, watched);
+
+CREATE TABLE IF NOT EXISTS catalog_watchlist (
+    key          TEXT PRIMARY KEY,
+    imdb_id      TEXT NOT NULL,
+    media_type   TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    poster_url   TEXT,
+    backdrop_url TEXT,
+    year         INTEGER,
+    created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_watchlist_imdb ON catalog_watchlist(imdb_id);
+
+CREATE TABLE IF NOT EXISTS tmdb_id_map (
+    source_id   TEXT PRIMARY KEY,
+    target_id   TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_id_map (
+    source      TEXT NOT NULL,
+    source_id   TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    target_id   TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (source, source_id, target)
+);
+
+CREATE TABLE IF NOT EXISTS tmdb_cache (
+    endpoint    TEXT NOT NULL,
+    query_key   TEXT NOT NULL,
+    payload     TEXT NOT NULL,
+    cached_at   INTEGER NOT NULL,
+    PRIMARY KEY (endpoint, query_key)
+);
+
+CREATE TABLE IF NOT EXISTS tvdb_episodes (
+    tvdb_id     INTEGER NOT NULL,
+    order_type  TEXT NOT NULL,
+    payload     TEXT NOT NULL,
+    cached_at   INTEGER NOT NULL,
+    PRIMARY KEY (tvdb_id, order_type)
+);
 "#;
 
 /// A single long-lived SQLite connection guarded by a tokio mutex.

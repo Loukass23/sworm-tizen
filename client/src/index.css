@@ -510,6 +510,7 @@ body::before {
 .player__transport {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 20px;
 }
 
@@ -548,6 +549,7 @@ body::before {
 .player__rail {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 14px;
 }
 
@@ -1415,6 +1417,85 @@ body::before {
   background: rgba(var(--color-accent-rgb), 0.08);
 }
 
+.rating-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+
+.rating-badge__source {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.rating-badge__value {
+  font-size: 14px;
+}
+
+.rating-badge--imdb {
+  color: #f5c518;
+  border-color: rgba(245, 197, 24, 0.4);
+  background: rgba(245, 197, 24, 0.12);
+}
+
+.rating-badge--tmdb {
+  color: #01b4e4;
+  border-color: rgba(1, 180, 228, 0.4);
+  background: rgba(1, 180, 228, 0.12);
+}
+
+.rating-badge--rt {
+  color: #fa320a;
+  border-color: rgba(250, 50, 10, 0.4);
+  background: rgba(250, 50, 10, 0.12);
+}
+
+.rating-badge--mal {
+  color: #2e51a2;
+  border-color: rgba(46, 81, 162, 0.4);
+  background: rgba(46, 81, 162, 0.12);
+}
+
+.detail__cast-strip {
+  display: flex;
+  gap: 16px;
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+.detail__cast-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 90px;
+  flex-shrink: 0;
+}
+
+.detail__cast-photo {
+  width: 90px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #2a303c;
+}
+
+.detail__cast-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.detail__cast-role {
+  font-size: 11px;
+  color: var(--color-ink-muted);
+  line-height: 1.2;
+}
+
 /* Movie detail hero: poster beside the metadata column. */
 .detail__hero {
   display: flex;
@@ -1673,6 +1754,27 @@ body::before {
   display: flex;
   gap: 20px;
   margin-top: 20px;
+}
+
+.settings__remote-pair {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  margin-top: 14px;
+}
+
+.settings__qr {
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 8px;
+  flex-shrink: 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.settings__remote-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* ------------------------------------------------------------------ *

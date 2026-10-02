@@ -30,6 +30,11 @@ pub async fn harness() -> TestHarness {
         ffprobe: None,
         public_url: None,
         simkl_client_id: None,
+        tmdb_api_key: None,
+        tvdb_api_key: None,
+        fanart_api_key: None,
+        omdb_api_key: None,
+        anilist_client_id: None,
     });
 
     let state = AppState {

@@ -257,10 +257,21 @@ export interface CatalogEpisode {
   overview: string | null
 }
 
+export interface CastMember {
+  id?: number
+  name: string
+  character?: string
+  profile_url?: string | null
+}
+
 export interface CatalogDetail extends CatalogItem {
   episodes: CatalogEpisode[]
   /** Top-billed cast, used for the detail page's cast line. */
   cast?: string[]
+  /** Enriched cast with character names and profile photos. */
+  rich_cast?: CastMember[]
+  /** TMDB rating when available. */
+  tmdb_rating?: number | null
   /** Human runtime label (e.g. `136 min`) when available. */
   runtime?: string | null
 }
@@ -665,6 +676,46 @@ export interface ProvidersInfo {
 /** Configured stream sources, summarised for the Settings room. */
 export function fetchProviders(): Promise<ProvidersInfo> {
   return requestWithRetry<ProvidersInfo>(`${BASE_URL}/api/v1/providers`)
+}
+
+export interface HarborDetectedFile {
+  name: string
+  size: number
+  exported_at: string | null
+}
+
+export interface HarborImportStats {
+  settings: number
+  addons: number
+  favorites: number
+  resume: number
+  watchlist: number
+  api_keys: number
+  tracking_sessions: number
+  metadata_cache: number
+}
+
+export interface HarborImportResponse {
+  success: boolean
+  imported: HarborImportStats
+}
+
+/** Scan for available .harbx backup files on the server. */
+export function detectHarborBackups(): Promise<{ files: HarborDetectedFile[] }> {
+  return requestWithRetry<{ files: HarborDetectedFile[] }>(`${BASE_URL}/api/v1/harbor/detect`)
+}
+
+/** Import a Harbor backup by filename or raw JSON payload. */
+export function importHarborBackup(params: {
+  filename?: string | null
+  raw_json?: string | null
+}): Promise<HarborImportResponse> {
+  return requestPost<HarborImportResponse>(`${BASE_URL}/api/v1/harbor/import`, params)
+}
+
+/** Export current settings as a .harbx JSON backup. */
+export function exportHarborBackup(): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(`${BASE_URL}/api/v1/harbor/export`)
 }
 
 /**

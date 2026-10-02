@@ -549,7 +549,7 @@ export function PlayerScreen({ media, onBack }: PlayerScreenProps) {
       : {
           mode: "grid",
           rows: [
-            ["player-seek"],
+            ["", "player-seek", ""],
             ["player-rewind", "player-playpause", "player-forward"],
             ["player-back", "player-streams", "player-audio", "player-info-button"],
           ],

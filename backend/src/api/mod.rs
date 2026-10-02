@@ -1,8 +1,10 @@
 mod anime;
 mod catalog;
 mod favorites;
+mod harbor;
 mod library;
 mod media;
+mod metadata;
 mod playback;
 mod poster;
 mod remote;
@@ -31,6 +33,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/catalog/watched", post(catalog::watched))
         .route("/api/v1/catalog/{media_type}/{id}", get(catalog::catalog))
         .route("/api/v1/catalog/{media_type}/{id}/meta", get(catalog::detail))
+        .route("/api/v1/metadata/{media_type}/{imdb_id}", get(metadata::enriched_detail))
+        .route("/api/v1/metadata/person/{id}", get(metadata::person_detail))
+        .route("/api/v1/metadata/ratings/{imdb_id}", get(metadata::ratings))
         .route("/api/v1/library", get(library::list))
         .route("/api/v1/media/{id}", get(media::detail))
         .route("/api/v1/media/{id}/poster", get(poster::poster))
@@ -67,6 +72,9 @@ pub fn router() -> Router<AppState> {
             "/api/v1/settings",
             get(settings::get_app_settings).put(settings::put_app_settings),
         )
+        .route("/api/v1/harbor/detect", get(harbor::detect_backups))
+        .route("/api/v1/harbor/import", post(harbor::import_backup))
+        .route("/api/v1/harbor/export", get(harbor::export_backup))
         .route("/api/v1/remote/room", post(remote::create_room))
         .route("/api/remote", get(remote::ws))
         .route("/remote", get(remote::page))

@@ -150,23 +150,6 @@ export default function App() {
 
   const refreshTracking = useCallback(() => setTrackingToken((token) => token + 1), [])
 
-  // Companion remote: publish an idle "now playing" snapshot at boot, and route
-  // phone navigation through the same keyboard layer the TV remote uses.
-  useEffect(() => {
-    publishSnapshot(idleSnapshot())
-    return subscribeRemoteCommands((command) => {
-      if (command.action === "nav") {
-        dispatchNavKey(command.key)
-        return true
-      }
-      if (command.action === "openSearch") {
-        setView("search")
-        return true
-      }
-      return false
-    })
-  }, [])
-
   useEffect(() => {
     let cancelled = false
     ;(async () => {
@@ -262,6 +245,47 @@ export default function App() {
     (item: CatalogContinueItem) => launch(continueTarget(item), item.key, item.name),
     [launch],
   )
+
+  // Companion remote: publish an idle "now playing" snapshot at boot, and route
+  // phone navigation through the same keyboard layer the TV remote uses.
+  useEffect(() => {
+    publishSnapshot(idleSnapshot())
+    return subscribeRemoteCommands((command) => {
+      if (command.action === "nav") {
+        dispatchNavKey(command.key)
+        return true
+      }
+      if (command.action === "openSearch") {
+        setView("search")
+        return true
+      }
+      if (command.action === "openSettings") {
+        setView("settings")
+        return true
+      }
+      if (command.action === "openLibrary") {
+        setView("library")
+        return true
+      }
+      if (command.action === "playTitle") {
+        const mediaType = command.mediaType ?? "movie"
+        const target: CatalogProgressTarget = {
+          imdb_id: command.imdbId,
+          media_type: mediaType,
+          title: command.title ?? command.imdbId,
+          poster_url: null,
+          backdrop_url: null,
+          year: null,
+          season: mediaType === "series" ? 1 : null,
+          episode: mediaType === "series" ? 1 : null,
+        }
+        const key = mediaType === "series" ? `${command.imdbId}:1:1` : command.imdbId
+        launch(target, key, target.title)
+        return true
+      }
+      return false
+    })
+  }, [launch])
 
   // Continue-watching entries are keyed by their unique target id so two episodes
   // of the same series never collide as cards. The `cw:` namespace also keeps a

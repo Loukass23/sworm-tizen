@@ -8,6 +8,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
   return {
     ...actual,
+    detectHarborBackups: vi.fn(),
+    importHarborBackup: vi.fn(),
     fetchProviders: vi.fn(),
     fetchTrackingStatus: vi.fn(),
     trackingConnect: vi.fn(),
@@ -17,7 +19,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   }
 })
 
-import { fetchProviders, fetchTrackingStatus } from "@/lib/api"
+import { detectHarborBackups, fetchProviders, fetchTrackingStatus } from "@/lib/api"
 
 const status = (
   overrides: Partial<import("@/lib/api").TrackingStatus> = {},
@@ -32,6 +34,8 @@ const status = (
 
 describe("SettingsView", () => {
   beforeEach(() => {
+    vi.mocked(detectHarborBackups).mockReset()
+    vi.mocked(detectHarborBackups).mockResolvedValue({ files: [] })
     vi.mocked(fetchProviders).mockReset()
     vi.mocked(fetchTrackingStatus).mockReset()
   })
@@ -79,5 +83,26 @@ describe("SettingsView", () => {
 
     expect(getSetting("theme")).toBe("nord")
     expect(document.documentElement.dataset.theme).toBe("nord")
+  })
+
+  it("renders detected Harbor backup and allows importing", async () => {
+    vi.mocked(fetchProviders).mockResolvedValue({ addons: [], torbox_configured: false })
+    vi.mocked(fetchTrackingStatus).mockResolvedValue(status())
+    vi.mocked(detectHarborBackups).mockResolvedValue({
+      files: [
+        {
+          name: "harbor-backup-2026-10-01.harbx",
+          size: 1024,
+          exported_at: "2026-10-01T10:00:00Z",
+        },
+      ],
+    })
+
+    render(<SettingsView onNavigate={vi.fn()} />)
+
+    expect(await screen.findByText(/harbor-backup-2026-10-01.harbx/)).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Import harbor-backup-2026-10-01.harbx" }),
+    ).toBeInTheDocument()
   })
 })

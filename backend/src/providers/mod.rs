@@ -15,7 +15,9 @@
 pub mod anime;
 pub mod stremio;
 pub mod streams;
+pub mod tmdb;
 pub mod torbox;
+pub mod tvdb;
 
 pub use anime::{AnimeMetadata, AnimeResolver, MetadataCache};
 pub use stremio::StremioAddon;

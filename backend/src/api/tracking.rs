@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::{AppError, AppResult};
-use crate::tracking::{self, Scrobble, WatchItem};
+use crate::tracking::{self, Scrobble, TrackingProvider, WatchItem};
 use crate::AppState;
 
 fn tracker(state: &AppState) -> std::sync::Arc<dyn tracking::TrackingProvider> {
@@ -13,8 +13,17 @@ fn tracker(state: &AppState) -> std::sync::Arc<dyn tracking::TrackingProvider> {
 
 /// `GET /api/v1/tracking/status` — configured/connected/user, without the token.
 pub async fn status(State(state): State<AppState>) -> Json<Value> {
-    let tracker = tracker(&state);
-    Json(tracker.status(&state.db).await)
+    let mut primary = tracker(&state).status(&state.db).await;
+    let anilist = tracking::AnilistTracker::new(
+        state.http.clone(),
+        state.config.anilist_client_id.clone(),
+    )
+    .status(&state.db)
+    .await;
+    if let Some(obj) = primary.as_object_mut() {
+        obj.insert("anilist".to_owned(), anilist);
+    }
+    Json(primary)
 }
 
 /// `POST /api/v1/tracking/connect` — start the OAuth device-code flow.
@@ -70,7 +79,7 @@ pub async fn scrobble(
     State(state): State<AppState>,
     Json(request): Json<ScrobbleRequest>,
 ) -> Json<Value> {
-    let tracker = tracker(&state);
+    let tracker = tracking::provider_for(&state, &request.media_type, &request.imdb_id);
     if !tracker.configured() || tracking::access_token(&state.db, tracker.id()).await.is_none() {
         return Json(json!({ "skipped": true }));
     }
@@ -126,7 +135,7 @@ pub async fn watchlist_add(
     State(state): State<AppState>,
     Json(item): Json<WatchItem>,
 ) -> Json<Value> {
-    let tracker = tracker(&state);
+    let tracker = tracking::provider_for(&state, &item.media_type, &item.imdb_id);
     log_result("add_to_watchlist", tracker.add_to_watchlist(&state.db, &item).await);
     Json(json!({ "ok": true }))
 }
@@ -136,7 +145,7 @@ pub async fn watchlist_remove(
     State(state): State<AppState>,
     Json(item): Json<WatchItem>,
 ) -> Json<Value> {
-    let tracker = tracker(&state);
+    let tracker = tracking::provider_for(&state, &item.media_type, &item.imdb_id);
     log_result(
         "remove_from_watchlist",
         tracker.remove_from_watchlist(&state.db, &item).await,
@@ -156,7 +165,7 @@ pub async fn watched(
     State(state): State<AppState>,
     Json(request): Json<WatchedRequest>,
 ) -> Json<Value> {
-    let tracker = tracker(&state);
+    let tracker = tracking::provider_for(&state, &request.item.media_type, &request.item.imdb_id);
     log_result(
         "mark_watched",
         tracker

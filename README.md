@@ -1,6 +1,6 @@
 # SwormHarbor
 
-A self-hosted media platform built on a **thin client / thick server** model (KROMA-style architecture, Harbor-style UI). A lightweight Rust backend does all the heavy lifting (indexing, direct-play streaming, metadata, debrid providers) while a React client runs fluidly on low-power TV processors with full D-pad (spatial) navigation.
+A self-hosted media platform built on a **thin client / thick server** model (KROMA-style architecture, Harbor-style UI). A lightweight Rust backend does all the heavy lifting (indexing, direct-play streaming, metadata, external stream providers) while a React client runs fluidly on low-power TV processors with full D-pad (spatial) navigation.
 
 - **Zero transcoding** — media is delivered over HTTP byte-range requests (RFC 9110) and hardware-decoded by the client.
 - **Single-port deployment** — the Rust server serves the API, raw media streams, _and_ the React web UI on one port.
